@@ -88,12 +88,12 @@ Cc = C.clamp_min(1.0)
 rv = (R / V.clamp_min(1e-12))[seen]
 q = torch.quantile(rv.float()[torch.randperm(rv.numel(), device=dev)[:2_000_000]], torch.tensor([0.1, 0.5, 0.9], device=dev)).tolist()
 print(f"[診斷] R/V（拿掉後每單位貢獻的畫面改變）p10/中位/p90 = {q[0]:.3g} / {q[1]:.3g} / {q[2]:.3g}", flush=True)
-scores = {"V/C": V / Cc, "R/C": R / Cc, "R": R, "V": V, "R/sqrtC": R / Cc.sqrt(), "sqrtRV/C": (R * V).clamp_min(0).sqrt() / Cc}
+scores = {"V/C": V / Cc, "R/C": R / Cc, "R": R, "V": V, "R/sqrtC": R / Cc.sqrt(), "sqrtRV_C": (R * V).clamp_min(0).sqrt() / Cc}
 # 名次平均：V/C 與 R 各自的名次（0～1）取平均（兩種失敗模式互補：V/C 不看重複、R 看不到成對重複）
 def _rank(x):
     r = torch.empty_like(x); r[torch.argsort(x)] = torch.arange(x.numel(), device=x.device, dtype=x.dtype) / max(x.numel() - 1, 1); return r
-scores["rank(V/C,R)"] = 0.5 * (_rank(V / Cc) + _rank(R))
-scores["rank(V,R)"] = 0.5 * (_rank(V) + _rank(R))
+scores["rankVC_R"] = 0.5 * (_rank(V / Cc) + _rank(R))
+scores["rankV_R"] = 0.5 * (_rank(V) + _rank(R))
 for c in a.crit:
     s = scores[c].clone(); s[~seen] = -1.0
     scores[c] = s
