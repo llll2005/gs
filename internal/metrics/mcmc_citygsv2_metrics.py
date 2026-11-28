@@ -264,6 +264,9 @@ class MCMCCityGSV2Metrics(CityGSV2Metrics):
     從縫裡補顏色，中位深度的 loss 碰不到（地下覆蓋只 −12～13%）；把它們搬走畫質又掉（`紀錄/實驗分析/31` §4.7、`37` §3）。
     先驗＝dataparser 給的逆深度（校正深度＋可靠度過濾時，不可靠的像素是 0 => 不設上限）；只在塊外遮罩的 A 像素上。該步光柵器走完整路徑。"""
     depth_cap_margin: float = 0.01
+    depth_cap_land_off: bool = False
+    """★ 2026-11-29 幾何方向（使用者「把深度上限整組去除、改成讓高斯只有一層」）：拿掉陸地的逐貢獻上限（校正深度那一層），
+    只留海面寬遮罩的平面上限（depth_cap_plane_dir，海面機制要保留）。False＝原行為。"""
     """上限＝先驗深度 x (1 + margin)。校正深度在可靠三角形內誤差中位 0.05%、|e| > 1% 7.6%（`37` §1）；地下層約在視線距離的 1.5～3%。"""
     depth_cap_interval: int = 8
     """每 k 步算一次、權重乘 k（與 lambda_normal_interval 同一套規則；設成同一個 k 時兩者落在同一步，完整路徑不多跑）。"""
@@ -749,6 +752,8 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
                 cap = cap * (m == 1)
         if getattr(c, "depth_cap_mask_dir", ""):
             cap = self._cap_mask_apply(cap, name, hw, step)
+        if bool(getattr(c, "depth_cap_land_off", False)):
+            cap = torch.zeros_like(cap)                       # ★ 11-29 只留海面平面上限（平面只補 cap == 0 的像素）
         if getattr(c, "depth_cap_plane_dir", ""):
             cap = self._cap_plane_apply(cap, name, hw, gt.device, step)
         cap = cap.contiguous()
