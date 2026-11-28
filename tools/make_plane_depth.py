@@ -133,9 +133,10 @@ def one(job):
                     st["fac_ok"] += 1
                     vv_, uu_ = np.nonzero(reg); regs.append((1, f[0], f[1], int(reg.sum()), f[2], float(uu_.mean()), float(vv_.mean())))
     if a["sea"]:
-        img = cv2.imread(os.path.join(D, "input", name))
+        from prep_cache import resized_bgr                   # ★ 11-29 縮好的快取（逐位元相同）
+        img = resized_bgr(D, name, W, H)
         if img is not None:
-            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA).astype(np.float64)
+            img = img.astype(np.float64)
             mu = uniform_filter(img, size=(5, 5, 1)); sd = np.sqrt(np.clip(uniform_filter(img ** 2, size=(5, 5, 1)) - mu ** 2, 0, None)).max(-1)
             nodepth = ~np.isfinite(zt) | ((rel & 7) == 4)
             lab_, nl = label(nodepth & (sd < a["col_std"]) & (kind == 0))
@@ -186,7 +187,8 @@ def main():
     a = ap.parse_args()
     from internal.utils.colmap import read_cameras_binary, read_images_binary, qvec2rotmat
     D = a.dataset
-    cams = read_cameras_binary(os.path.join(D, "sparse/0/cameras.bin")); imgs = read_images_binary(os.path.join(D, "sparse/0/images.bin"))
+    from prep_cache import read_images_fast
+    cams = read_cameras_binary(os.path.join(D, "sparse/0/cameras.bin")); imgs = read_images_fast(os.path.join(D, "sparse/0/images.bin"))   # ★ 11-29 快速讀取（同欄位）
     by_name = {v.name: v for v in imgs.values()}
     names = []
     for b in a.blocks:

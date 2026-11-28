@@ -107,7 +107,8 @@ def main():
     size = parts["scene_config"]["partition_size"].double().numpy()
     inner = np.median(np.minimum(size[:, 0], size[:, 1])); ref = np.median(size[(size[:, 0] < 10 * inner) & (size[:, 1] < 10 * inner)], axis=0)
     mc = a.m_c * ref.min()
-    cams = read_cameras_binary(os.path.join(D, "sparse/0/cameras.bin")); imgs = read_images_binary(os.path.join(D, "sparse/0/images.bin"))
+    from prep_cache import read_images_fast
+    cams = read_cameras_binary(os.path.join(D, "sparse/0/cameras.bin")); imgs = read_images_fast(os.path.join(D, "sparse/0/images.bin"))   # ★ 11-29 快速讀取（同欄位）
     by_name = {v.name: v for v in imgs.values()}
     W8 = json.load(open(a.alloc))["weights"]
     WB = np.load(a.water_bodies) if a.water_bodies else None
@@ -245,8 +246,9 @@ def main():
             if L is None:
                 continue
             kd, tri, rel_ok = L; H, Wd = kd.shape
-            img = cv2.imread(os.path.join(D, "input", nm))
-            img = cv2.resize(img, (Wd, H), interpolation=cv2.INTER_AREA)[..., ::-1] if img is not None else None
+            from prep_cache import resized_bgr               # ★ 11-29 縮好的快取（逐位元相同）
+            img = resized_bgr(D, nm, Wd, H)
+            img = img[..., ::-1] if img is not None else None
             vv, uu = np.mgrid[0:H:a.stride, 0:Wd:a.stride]; vv, uu = vv.ravel(), uu.ravel()
             X, z, ok = plane_hits(nm, uu.astype(float), vv.astype(float), (Wd, H)); ok &= inbox(X)
             ks = kd[vv, uu] == 2

@@ -150,7 +150,8 @@ def main():
     inner = np.median(np.minimum(size[:, 0], size[:, 1]))
     ref = np.median(size[(size[:, 0] < 10 * inner) & (size[:, 1] < 10 * inner)], axis=0)
     mc = a.m_c * ref.min()
-    cams = read_cameras_binary(os.path.join(D, "sparse/0/cameras.bin")); imgs = read_images_binary(os.path.join(D, "sparse/0/images.bin"))
+    from prep_cache import read_images_fast
+    cams = read_cameras_binary(os.path.join(D, "sparse/0/cameras.bin")); imgs = read_images_fast(os.path.join(D, "sparse/0/images.bin"))   # ★ 11-29 快速讀取（同欄位）
     by_name = {v.name: v for v in imgs.values()}
     W8 = json.load(open(a.alloc))["weights"]
     rng = np.random.default_rng(0)
@@ -211,8 +212,8 @@ def main():
             inb = (xy[:, 0] >= lo[0]) & (xy[:, 0] <= hi[0]) & (xy[:, 1] >= lo[1]) & (xy[:, 1] <= hi[1])
             if not inb.any():
                 continue
-            img = cv2.imread(os.path.join(D, "input", nm))
-            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)[..., ::-1]
+            from prep_cache import resized_bgr               # ★ 11-29 縮好的快取（逐位元相同）
+            img = resized_bgr(D, nm, W, H)[..., ::-1]
             XS.append(Xw[inb].astype(np.float32)); CS.append(img[vv[ok][inb], uu[ok][inb]]); VS.append(np.full(int(inb.sum()), vi, np.int32))
             PS.append(okp[ok][inb])
         X = np.concatenate(XS).astype(np.float64); C = np.concatenate(CS); V = np.concatenate(VS); PF = np.concatenate(PS)

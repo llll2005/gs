@@ -37,7 +37,7 @@ stage () {   # stage <名稱> <指令...>
 s1 () {
   $PY utils/run_depth_anything_v2.py "$DST/input" --output "$DST/estimated_depths_new" &
   local p1=$!
-  $PY tools/make_resized_images.py "$DST" --nproc 12 &
+  { $PY tools/make_resized_images.py "$DST" --nproc 12 && $PY tools/make_rgb_cache.py "$DST" --nproc 12; } &   # ★ 11-29 縮好的 960x540 快取（平面深度、海面、起點共用）
   local p2=$!
   wait $p1 || return 1; wait $p2 || return 2
 }
@@ -50,7 +50,7 @@ s5 () {
 }
 s6 () { seq 0 15 | xargs -P "$J" -I{} $PY tools/block_mask44.py --data "$DST" --blocks {} --depth_dir estimated_depths_tri --depth_raw --out "$DST/block_masks44_tri"; }
 JS=${PREP_SEA_J:-4}   # 海面物件每塊要載整塊的影像與深度 => 平行數另外設（預設 4）
-s8 () { seq 0 15 | xargs -P "$JS" -I{} $PY tools/make_sea_object.py "$DST" --blocks {} --masks --grow --out sea_object_v2; }
+s8 () { seq 0 15 | xargs -P "$JS" -I{} $PY tools/make_sea_object.py "$DST" --blocks {} --grow --out sea_object_v2; }   # ★ 11-29 v2 只給水體算高度 => 不寫遮罩
 s10 () { seq 0 15 | xargs -P "$JS" -I{} $PY tools/make_sea_object.py "$DST" --blocks {} --masks --grow --gap --gap2 --gap3 --water_bodies "$DST/water_bodies.npz" --far_levels 6 --out sea_object_v9; }
 if [ "${PREP_NODO:-0}" = 1 ]; then DO=""; SID=sfmfill_tri44sea9nd_crop; else DO="--drop_outliers"; SID=sfmfill_tri44sea9_crop; fi
 s11 () { seq 0 15 | xargs -P "$J" -I{} $PY tools/make_tri_dense_init.py "$DST" --blocks {} --seed_per_block --drop_fill --plane_dir estimated_depths_plane --plane_sep $DO --sea_object sea_object_v9 --out "$SID"; }
