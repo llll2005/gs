@@ -555,7 +555,9 @@ __global__ void preprocessCUDA(int P, int D, int M,
 				th_dx = fmaxf(th_dx, fabsf(intrins.x * qx / qz + intrins.z - x0));
 				th_dy = fmaxf(th_dy, fabsf(intrins.y * qy / qz + intrins.w - y0));
 			}
-			th_dx = fminf(th_dx + 1.f, 1e4f); th_dy = fminf(th_dy + 1.f, 1e4f);
+			// ★ 11-29 開銷：原本一律 +1 px（大多數面元 1～3 px => 配對大增）；投影位移 < 0.5 px 的當 0（原本的盒子已有 1 px 餘量、遮罩的 tau 放寬過）
+			if (th_dx < 0.5f && th_dy < 0.5f) { th_dx = 0.f; th_dy = 0.f; }
+			else { th_dx = fminf(th_dx, 1e4f); th_dy = fminf(th_dy, 1e4f); }
 		}
 		g_thk_ext[idx] = make_float2(th_dx, th_dy);
 	}
@@ -798,7 +800,7 @@ renderCUDA(
 		if (xc && range.x + progress < range.y) {   // ★ 11-21 幾何配對遮罩（每個（tile, 面元）一次）
 			const int cid = collected_id[block.thread_rank()];
 			s_xm[block.thread_rank()] = (unsigned char)aihTileMask(aih + 9 * cid, aihTauLoose(normal_opacity[cid].w), points_xy_image[cid], pix_min);
-			if (g_thk != nullptr && g_thk[cid].w > 0.f) s_xm[block.thread_rank()] = 0xFFu;   // ★ 11-29 固定厚度：遮罩沒算厚度 => 不跳
+			if (g_thk != nullptr) { const float2 e = g_thk_ext[cid]; if (e.x > 0.f || e.y > 0.f) s_xm[block.thread_rank()] = 0xFFu; }   // ★ 11-29 固定厚度：只有厚度投影 >= 0.5 px 的才不用遮罩
 		}
 		if (rec_pair) s_used[block.thread_rank()] = 0;
 		if (a3) s_wm[block.thread_rank()] = 0ull;

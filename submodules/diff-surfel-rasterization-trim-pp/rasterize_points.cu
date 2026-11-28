@@ -517,3 +517,98 @@ void SetDepthCapAcc(const torch::Tensor& bh, const torch::Tensor& tot)
 		CudaRasterizer::Rasterizer::setDepthCapAcc(nullptr, nullptr);
 	}
 }
+
+// ★ 2026-11-29 固定厚度的 C＝(Cu, Cv, Cw, s_w) 改在 CUDA 逐顆算（原本 Python 的 build_rotation＋einsum＋autograd 一步 ~40 ms，比光柵化還貴）。
+//   q＝(w, x, y, z) 先正規化；R 的欄＝t_u, t_v, n（與光柵器 quat_to_rotmat 同一套）；off = cam − mu；a = R^T off；
+//   Cu = a_u/s_u、Cv = a_v/s_v、Cw = a_n/s_w、s_w = ratio·min(s_u, s_v)（ratio ≤ 0 => s_w = 0、Cw = 0＝這顆沒有厚度）。
+//   backward：dL/da = (gu/s_u, gv/s_v, gw/s_w)；dL/dmu = −R·dL/da；dL/ds 走商與 min；dL/dR 的欄 = dL/da_k·off => 四元數 VJP
+//   （對正規化後的分量，同 backward.cu 的 quat_to_rotmat_vjp；外面模型的 normalize 再投影）。
+__device__ __forceinline__ void thkRot(const float4 q0, float& w, float& x, float& y, float& z, float R[3][3])
+{
+	const float s = rsqrtf(q0.x * q0.x + q0.y * q0.y + q0.z * q0.z + q0.w * q0.w);
+	w = q0.x * s; x = q0.y * s; y = q0.z * s; z = q0.w * s;
+	// R[c][r]＝第 c 欄第 r 列（欄 0＝t_u）
+	R[0][0] = 1.f - 2.f * (y * y + z * z); R[0][1] = 2.f * (x * y + w * z); R[0][2] = 2.f * (x * z - w * y);
+	R[1][0] = 2.f * (x * y - w * z); R[1][1] = 1.f - 2.f * (x * x + z * z); R[1][2] = 2.f * (y * z + w * x);
+	R[2][0] = 2.f * (x * z + w * y); R[2][1] = 2.f * (y * z - w * x); R[2][2] = 1.f - 2.f * (x * x + y * y);
+}
+
+__global__ void thickCForwardCUDA(int P, const float* __restrict__ means, const float* __restrict__ scales, int sdim, const float* __restrict__ rots,
+	const float cx, const float cy, const float cz, const float* __restrict__ ratio, const float ratio_s, float* __restrict__ C)
+{
+	const int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= P) return;
+	float w, x, y, z, R[3][3];
+	thkRot(make_float4(rots[4 * i], rots[4 * i + 1], rots[4 * i + 2], rots[4 * i + 3]), w, x, y, z, R);
+	const float o0 = cx - means[3 * i], o1 = cy - means[3 * i + 1], o2 = cz - means[3 * i + 2];
+	const float au = R[0][0] * o0 + R[0][1] * o1 + R[0][2] * o2;
+	const float av = R[1][0] * o0 + R[1][1] * o1 + R[1][2] * o2;
+	const float an = R[2][0] * o0 + R[2][1] * o1 + R[2][2] * o2;
+	const float su = scales[sdim * i], sv = scales[sdim * i + 1];
+	const float r = ratio != nullptr ? ratio[i] : ratio_s;
+	const float sw = r > 0.f ? r * fminf(su, sv) : 0.f;
+	C[4 * i] = au / su; C[4 * i + 1] = av / sv; C[4 * i + 2] = sw > 0.f ? an / sw : 0.f; C[4 * i + 3] = sw;
+}
+
+__global__ void thickCBackwardCUDA(int P, const float* __restrict__ means, const float* __restrict__ scales, int sdim, const float* __restrict__ rots,
+	const float cx, const float cy, const float cz, const float* __restrict__ ratio, const float ratio_s, const float* __restrict__ dC,
+	float* __restrict__ dmeans, float* __restrict__ dscales, float* __restrict__ drots)
+{
+	const int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= P) return;
+	float w, x, y, z, R[3][3];
+	thkRot(make_float4(rots[4 * i], rots[4 * i + 1], rots[4 * i + 2], rots[4 * i + 3]), w, x, y, z, R);
+	const float o[3] = {cx - means[3 * i], cy - means[3 * i + 1], cz - means[3 * i + 2]};
+	const float au = R[0][0] * o[0] + R[0][1] * o[1] + R[0][2] * o[2];
+	const float av = R[1][0] * o[0] + R[1][1] * o[1] + R[1][2] * o[2];
+	const float an = R[2][0] * o[0] + R[2][1] * o[1] + R[2][2] * o[2];
+	const float su = scales[sdim * i], sv = scales[sdim * i + 1];
+	const float r = ratio != nullptr ? ratio[i] : ratio_s;
+	const float m = fminf(su, sv);
+	const float sw = r > 0.f ? r * m : 0.f;
+	const float gu = dC[4 * i], gv = dC[4 * i + 1], gw = sw > 0.f ? dC[4 * i + 2] : 0.f;
+	const float ga[3] = {gu / su, gv / sv, sw > 0.f ? gw / sw : 0.f};
+	for (int k = 0; k < 3; k++)
+		dmeans[3 * i + k] = -(R[0][k] * ga[0] + R[1][k] * ga[1] + R[2][k] * ga[2]);
+	float dsu = -gu * (au / su) / su, dsv = -gv * (av / sv) / sv;
+	if (sw > 0.f) {
+		const float dm = -gw * (an / sw) / m;
+		if (su <= sv) dsu += dm; else dsv += dm;
+	}
+	dscales[sdim * i] = dsu; dscales[sdim * i + 1] = dsv;
+	for (int k = 2; k < sdim; k++) dscales[sdim * i + k] = 0.f;
+	// v[c][r] = dL/dR_{r,c} = ga[c]·o[r]（欄 c）；四元數 VJP（同 auxiliary.h quat_to_rotmat_vjp；w 在第 0 個）
+	float v[3][3];
+	for (int c = 0; c < 3; c++) for (int rr = 0; rr < 3; rr++) v[c][rr] = ga[c] * o[rr];
+	drots[4 * i]     = 2.f * (x * (v[1][2] - v[2][1]) + y * (v[2][0] - v[0][2]) + z * (v[0][1] - v[1][0]));
+	drots[4 * i + 1] = 2.f * (-2.f * x * (v[1][1] + v[2][2]) + y * (v[0][1] + v[1][0]) + z * (v[0][2] + v[2][0]) + w * (v[1][2] - v[2][1]));
+	drots[4 * i + 2] = 2.f * (x * (v[0][1] + v[1][0]) - 2.f * y * (v[0][0] + v[2][2]) + z * (v[1][2] + v[2][1]) + w * (v[2][0] - v[0][2]));
+	drots[4 * i + 3] = 2.f * (x * (v[0][2] + v[2][0]) + y * (v[1][2] + v[2][1]) - 2.f * z * (v[0][0] + v[1][1]) + w * (v[0][1] - v[1][0]));
+}
+
+torch::Tensor ThickCForward(const torch::Tensor& means, const torch::Tensor& scales, const torch::Tensor& rots, const torch::Tensor& campos,
+	const torch::Tensor& ratio, double ratio_s)
+{
+	const int P = means.size(0);
+	auto C = torch::empty({P, 4}, means.options());
+	auto cp = campos.to(torch::kCPU).to(torch::kFloat);
+	if (P > 0)
+		thickCForwardCUDA<<<(P + 255) / 256, 256>>>(P, means.contiguous().data_ptr<float>(), scales.contiguous().data_ptr<float>(), scales.size(1),
+			rots.contiguous().data_ptr<float>(), cp[0].item<float>(), cp[1].item<float>(), cp[2].item<float>(),
+			ratio.numel() > 0 ? ratio.contiguous().data_ptr<float>() : nullptr, (float)ratio_s, C.data_ptr<float>());
+	return C;
+}
+
+std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> ThickCBackward(const torch::Tensor& means, const torch::Tensor& scales, const torch::Tensor& rots,
+	const torch::Tensor& campos, const torch::Tensor& ratio, double ratio_s, const torch::Tensor& dC)
+{
+	const int P = means.size(0);
+	auto dm = torch::zeros_like(means), ds = torch::zeros_like(scales), dq = torch::zeros_like(rots);
+	auto cp = campos.to(torch::kCPU).to(torch::kFloat);
+	if (P > 0)
+		thickCBackwardCUDA<<<(P + 255) / 256, 256>>>(P, means.contiguous().data_ptr<float>(), scales.contiguous().data_ptr<float>(), scales.size(1),
+			rots.contiguous().data_ptr<float>(), cp[0].item<float>(), cp[1].item<float>(), cp[2].item<float>(),
+			ratio.numel() > 0 ? ratio.contiguous().data_ptr<float>() : nullptr, (float)ratio_s, dC.contiguous().data_ptr<float>(),
+			dm.data_ptr<float>(), ds.data_ptr<float>(), dq.data_ptr<float>());
+	return std::make_tuple(dm, ds, dq);
+}

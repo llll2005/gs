@@ -508,6 +508,32 @@ class GaussianRasterizer(nn.Module):
         )
 
 
+class _ThickC(torch.autograd.Function):
+    """★ 2026-11-29 固定厚度的 C＝(Cu, Cv, Cw, s_w)，逐顆在 CUDA 算（forward／backward 都是一個 kernel；第 4 欄 s_w 不回傳梯度）。"""
+    @staticmethod
+    def forward(ctx, means, scales, rots, campos, ratio_t, ratio_s: float):
+        means, scales, rots = means.contiguous().float(), scales.contiguous().float(), rots.contiguous().float()
+        rt = ratio_t.contiguous().float().reshape(-1) if ratio_t is not None else _empty_like_dev(means)
+        C = _C.thick_c_forward(means, scales, rots, campos, rt, float(ratio_s))
+        ctx.save_for_backward(means, scales, rots, campos, rt)
+        ctx.ratio_s = float(ratio_s)
+        return C
+
+    @staticmethod
+    def backward(ctx, gC):
+        means, scales, rots, campos, rt = ctx.saved_tensors
+        dm, ds, dq = _C.thick_c_backward(means, scales, rots, campos, rt, ctx.ratio_s, gC.contiguous().float())
+        return dm, ds, dq, None, None, None
+
+
+def surf_thick_C(means, scales, rots, campos, ratio):
+    """ratio：純量（全部同比例）或逐顆張量 [N]／[N,1]（0＝這顆沒有厚度）。"""
+    if torch.is_tensor(ratio):
+        return _ThickC.apply(means, scales, rots, campos, ratio.detach(), 0.0)
+    return _ThickC.apply(means, scales, rots, campos, None, float(ratio))
+
+
+THICK_C_CUDA = True
 # ★ 2026-11-28 呼叫端用它判斷這份光柵器支不支援面內亮度漸變（surf_tex）
 SURF_TEX_SUPPORTED = True
 # ★ 2026-11-29 固定厚度（surf_thick）

@@ -84,7 +84,9 @@ void SetShBasis(const torch::Tensor& U);   // ★ 2026-11-21 晚 SH 可觀測子
 void SetDepthCapGradMode(int mode);   // ★ 2026-11-13 規格 3 §4-3
 
 void SetDepthCapAcc(const torch::Tensor& bh, const torch::Tensor& tot);
-void SetRemovalAcc(const torch::Tensor& racc);   // ★ 2026-11-29 移除影響 R
+void SetRemovalAcc(const torch::Tensor& racc);
+torch::Tensor ThickCForward(const torch::Tensor& means, const torch::Tensor& scales, const torch::Tensor& rots, const torch::Tensor& campos, const torch::Tensor& ratio, double ratio_s);   // ★ 2026-11-29
+std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> ThickCBackward(const torch::Tensor& means, const torch::Tensor& scales, const torch::Tensor& rots, const torch::Tensor& campos, const torch::Tensor& ratio, double ratio_s, const torch::Tensor& dC);   // ★ 2026-11-29 移除影響 R
 void SetSurfThick(const torch::Tensor& thk, const torch::Tensor& dthk, const torch::Tensor& ext);   // ★ 2026-11-29 固定厚度
 void SetSurfTex(const torch::Tensor& tex, const torch::Tensor& dtex);   // ★ 2026-11-28 面內亮度漸變
 

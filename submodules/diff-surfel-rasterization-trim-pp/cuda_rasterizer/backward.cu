@@ -527,7 +527,7 @@ renderCUDA(
 				collected_boxg[block.thread_rank()] = bx;
 			}
 			if (xcg)
-				s_xmg[block.thread_rank()] = (g_thk_b != nullptr && g_thk_b[coll_id].w > 0.f) ? (unsigned char)0xFFu   // ★ 11-29 固定厚度：遮罩沒算厚度 => 不跳
+				s_xmg[block.thread_rank()] = (g_thk_b != nullptr && (g_thk_ext_b[coll_id].x > 0.f || g_thk_ext_b[coll_id].y > 0.f)) ? (unsigned char)0xFFu   // ★ 11-29 固定厚度：只有厚度投影 >= 0.5 px 的才不用遮罩
 					: (unsigned char)aihTileMask(aih + 9 * coll_id, aihTauLoose(normal_opacity[coll_id].w), points_xy_image[coll_id], pix_min);
 				// collected_depths[block.thread_rank()] = depths[coll_id];
 		}

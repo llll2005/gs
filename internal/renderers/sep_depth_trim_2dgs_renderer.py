@@ -394,6 +394,9 @@ class SepDepthTrim2DGSRenderer(Renderer):
     def _surf_thick_C(means3D, scales, rotations, cam_center, ratio):
         """★ 11-29 固定厚度：每顆 (Cu, Cv, Cw, s_w)。旋轉欄＝面元的 u、v 軸與法向（光柵器 quat_to_rotmat 同一套）；
         尺度用原始 scales（光柵器的 transMat 也不乘 scale_modifier）。ratio 可以是常數或逐顆張量（0＝這顆沒有厚度 => s_w=0、Cw=0）。"""
+        import diff_trim_surfel_rasterization as _R
+        if getattr(_R, "THICK_C_CUDA", False):                         # ★ 11-29 開銷：逐顆在 CUDA 算（原本這裡一步 ~40 ms）
+            return _R.surf_thick_C(means3D, scales, rotations, cam_center, ratio)
         from internal.utils.general_utils import build_rotation
         R = build_rotation(rotations)                                  # [N, 3, 3]，欄＝軸
         off = cam_center.to(means3D.dtype)[None, :] - means3D          # 相機 − 中心
