@@ -117,6 +117,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             reseed_scale_px: float = 1.5,
             surf_thick_ratio: float = 0.0,
             trim_min_px: float = 0.0,
+            sh_white_rank1: bool = False,
     ):
         """`skip_surf_normal`（2026-08-26）：True 時不計算 `surf_normal`。
 
@@ -185,6 +186,11 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   在該解析度每視角平均評估像素 < trim_min_px 的面元（解析不出來，V/C 的排名接近亂數：0.35 倍與全解析度最低 10% 只重疊 55%，
         #   照 0.35 倍的 V/C 一次剪 10% 是 −0.42 dB、全解析度量是 −0.12）這輪不參與排名、不剪，等更高解析度再判。0＝關。
         self.trim_min_px = float(trim_min_px)
+        # ★ 2026-11-29 SH 方向（使用者「把共通影響的參數合併」＋Gemini）：視角項限制成「一個共用方向函數 x 白色」（秩 1、色調＝(1,1,1)/√3）。
+        #   不重訓量到：秩 1 能量中位 0.965、色調與白色 |cos| 0.996、直接替換 −0.021 dB（`紀錄/給Gemini_外觀參數化_1129.md`）。
+        #   做法＝每步把高階係數換成三個色版的平均（＝投影到秩 1 白色子空間；形狀不變 => 光柵器與 backward 內的 SH Adam 不用改）。
+        #   這只驗畫質；省記憶體要另做真正的 K x 1 參數化。False＝原行為。
+        self.sh_white_rank1 = bool(sh_white_rank1)
         # ★ 2026-11-21 晚 紀錄/實驗分析/40：空拍相機只觀測得到 16 維 SH 裡的約 10 維（每色版），最弱 3 維完全看不到。
         #   sh_proj_k > 0：SH 升到最高階後，每步 optimizer 更新完把 SH 係數投影到這塊訓練相機幾何算出的 k 維可觀測子空間（DC＋高階前 k−1 維，保留 DC 版）
         #   （基底＝M̄＝mean_i M_i/tr(M_i) 的特徵向量，M_i＝Σ_可見相機 Y(d)Y(d)^T，只用相機視錐、不渲染；第一次觸發時算）。
@@ -1084,6 +1090,20 @@ class SepDepthTrim2DGSRenderer(Renderer):
         pc._trim_state["views"] = 0
         torch.cuda.empty_cache()
 
+    @torch.no_grad()
+    def _sh_white_project(self, module):
+        """★ 11-29 sh_white_rank1：高階係數換成三個色版的平均（投影到秩 1、色調白的子空間）。"""
+        pc = module.gaussian_model
+        if "shs_rest" not in pc.gaussians:
+            return
+        r = pc.gaussians["shs_rest"].data
+        if r.numel() == 0 or r.shape[-1] != 3:
+            return
+        r.copy_(r.mean(-1, keepdim=True).expand_as(r))
+        if not getattr(self, "_shw_announced", False):
+            self._shw_announced = True
+            print(f"[sh-white] ✅ 首次觸發：視角項限制成共用方向函數 x 白色（shs_rest {tuple(r.shape)} 每步換成色版平均）", flush=True)
+
     def _running_trim(self, step, module, until):
         """取代週期 trim：用訓練中累加的 V／C（不掃相機）。回傳 True＝已處理。"""
         pc = module.gaussian_model
@@ -1458,6 +1478,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
     ):
         if getattr(self, "sh_proj_k", 0) > 0:      # ★ 40
             self._sh_project(module)
+        if getattr(self, "sh_white_rank1", False):   # ★ 11-29
+            self._sh_white_project(module)
         cameras = module.trainer.datamodule.dataparser_outputs.train_set.cameras
         until = self.contribution_prune_until_iter
         if until < 0:
