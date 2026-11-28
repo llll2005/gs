@@ -25,6 +25,8 @@ ap.add_argument("--test_dir", default="data/matrix_city/aerial/test/block_all_te
 ap.add_argument("--stride", type=int, default=4)
 ap.add_argument("--scales", type=float, nargs="+", default=[0.35, 0.5, 0.75, 1.0])
 ap.add_argument("--keep", type=float, default=0.9)
+ap.add_argument("--elig_px", type=float, nargs="*", default=[], help="★ 解析度感知：在該倍率每視角平均評估像素 < k 的不參與排名（這輪不剪）")
+ap.add_argument("--skip_plain", action="store_true", help="不評原本的各倍率 V/C（只評 --elig_px）")
 a = ap.parse_args()
 
 from internal.utils.gaussian_model_loader import GaussianModelLoader
@@ -119,6 +121,20 @@ def evaluate(label, mask):
 print(f"\n=== (2) 依各倍率的 V/C 剪最低 {100 * (1 - a.keep):.0f}%，MatrixCity test {len(names)} 幀（全解析度）===", flush=True)
 evaluate("不剪", None)
 for s in a.scales:
-    m = torch.ones(N0, dtype=torch.bool, device=dev); m[torch.argsort(score(s))[:k]] = False
-    evaluate(f"依 x{s:g} 的 V/C", m)
+    if not a.skip_plain or s == 1.0:
+        m = torch.ones(N0, dtype=torch.bool, device=dev); m[torch.argsort(score(s))[:k]] = False
+        evaluate(f"依 x{s:g} 的 V/C", m)
+    if s >= 1.0:
+        continue
+    V, C = VC[s]
+    pxv = C / len(idx)                                   # 這個倍率下每視角平均評估像素
+    for kp in a.elig_px:
+        sc = score(s).clone()
+        el = pxv >= kp
+        sc[~el] = float("inf")                            # 解析不出來的這輪不剪
+        cut = torch.argsort(sc)[:min(k, int(el.sum()))]
+        m = torch.ones(N0, dtype=torch.bool, device=dev); m[cut] = False
+        ov = float(bot1[cut].sum()) / max(len(cut), 1)
+        print(f"  [x{s:g} 解析度感知 >= {kp:g} px] 可排名 {100 * float(el.float().mean()):.1f}%｜剪 {len(cut):,}｜與全解析度最低 10% 重疊 {100 * ov:.1f}%", flush=True)
+        evaluate(f"依 x{s:g} V/C、>= {kp:g} px 才剪", m)
 print("DONE", flush=True)

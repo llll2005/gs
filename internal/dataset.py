@@ -217,11 +217,16 @@ class CacheDataLoader(torch.utils.data.DataLoader):
             self.cache_thread = threading.Thread(target=self._async_cache)
             self.cache_thread.start()
 
+    def _epoch_weights(self):
+        """★ 2026-11-29 view_importance：權重物件有 epoch_weights() 就每個 epoch 重算（動態）；否則照舊（靜態張量或 None）。"""
+        w = self.view_weights
+        return w.epoch_weights() if hasattr(w, "epoch_weights") else w
+
     def _async_cache(self):
         # TODO: GC will freeze program a while
         while not self.stop_caching:
             if self.shuffle is True:
-                indices = epoch_order(len(self.indices), self.generator, self.view_weights)  # shuffle for each epoch
+                indices = epoch_order(len(self.indices), self.generator, self._epoch_weights())  # shuffle for each epoch
                 # print("#{} 1st index: {}".format(os.getpid(), indices[0]))
             else:
                 indices = self.indices.copy()
@@ -312,7 +317,7 @@ class CacheDataLoader(torch.utils.data.DataLoader):
         # TODO: support batching
         if self.max_cache_num < 0:
             if self.shuffle is True:
-                indices = epoch_order(len(self.cached), self.generator, self.view_weights)  # shuffle for each epoch
+                indices = epoch_order(len(self.cached), self.generator, self._epoch_weights())  # shuffle for each epoch
                 # print("#{} 1st index: {}".format(os.getpid(), indices[0]))
             else:
                 indices = list(range(len(self.cached)))
@@ -321,7 +326,7 @@ class CacheDataLoader(torch.utils.data.DataLoader):
                 yield self.cached[i]
         else:
             if self.shuffle is True:
-                indices = epoch_order(len(self.indices), self.generator, self.view_weights)  # shuffle for each epoch
+                indices = epoch_order(len(self.indices), self.generator, self._epoch_weights())  # shuffle for each epoch
                 # print("#{} 1st index: {}".format(os.getpid(), indices[0]))
             else:
                 indices = self.indices.copy()
@@ -390,6 +395,8 @@ class DataModule(LightningDataModule):
             view_balance_points: int = 60000,
             view_weight_mask_dir: str = "",
             view_weight_mask_clip: Tuple[float, float] = (0.25, 4.0),
+            view_importance: str = "",
+            view_importance_eps: float = 0.3,
     ) -> None:
         r"""Load dataset
 
@@ -581,8 +588,24 @@ class DataModule(LightningDataModule):
             world_size=self.trainer.world_size,
             global_rank=self.trainer.global_rank,
             async_caching=self.hparams["async_caching"],
-            view_weights=self._view_balance_weights(),
+            view_weights=self._view_importance_or_balance(),
         )
+
+    def _view_importance_or_balance(self):
+        """★ 2026-11-29 view_importance（g／gc）=> 動態的不偏重要性抽樣（internal/utils/view_importance.py；loss 由 training_step 乘 1/(N p)）；
+        空字串＝關 => 照舊 view_balance／view_weight_mask（都關＝原行為）。兩者不能同開（重要性抽樣要自己決定 p 才能不偏）。"""
+        mode = str(self.hparams.get("view_importance", "") or "")
+        if not mode:
+            return self._view_balance_weights()
+        if self._view_balance_weights() is not None:
+            raise ValueError("view_importance 不能和 view_balance／view_weight_mask_dir 同開")
+        if self.hparams["distributed"]:
+            raise NotImplementedError("view_importance 不支援多卡")
+        from internal.utils import view_importance as _vi
+        vi = _vi.ViewImportance(self.dataparser_outputs.train_set.image_names, mode=mode, eps=float(self.hparams.get("view_importance_eps", 0.3)))
+        _vi.CURRENT = vi
+        print(f"[view-is] ✅ 不偏重要性抽樣：{mode}（{'p ∝ |g|/sqrt(c)' if mode == 'gc' else 'p ∝ |g|'}），{vi.N} 個訓練視角、均勻混合 {vi.eps:g}", flush=True)
+        return vi
 
     def _view_balance_weights(self):
         """view_balance >= 0 及／或 view_weight_mask_dir => 訓練視角的抽樣權重（說明見 __init__）；都關 => None（原行為）。"""

@@ -1018,6 +1018,11 @@ class SepDepthTrim2DGSRenderer(Renderer):
 
     def _acc_add(self, pc, ta, cn, radii=None):
         with torch.no_grad():
+            self._last_pairs_t = cn.sum()                     # ★ 11-29 不偏重要性抽樣的每視角成本（沒加權）
+            _w = getattr(self, "_is_w", None)
+            if _w is not None and _w != 1.0:                    # ★ 11-29 V／C 的累加也乘 w（剪枝判準跟著不偏）
+                ta = ta * _w
+                cn = cn.float() * _w
             st = self._trim_state(pc)
             st["V"] += ta.float()
             st["C"] += cn.float()

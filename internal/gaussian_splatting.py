@@ -1013,6 +1013,11 @@ class GaussianSplatting(LightningModule):
             return None
         camera, image_info, _ = batch
         # image_name, gt_image, masked_pixels = image_info
+        # ★ 2026-11-29 不偏重要性抽樣（data.view_importance；internal/utils/view_importance.py）：這一步的 loss 權重 w＝1/(N p)
+        from internal.utils import view_importance as _vimp
+        _vis = _vimp.CURRENT
+        self._is_w = _vis.weight(image_info[0]) if _vis is not None else None
+        self.renderer._is_w = self._is_w
 
         global_step = self.trainer.global_step + 1  # must start from 1 to prevent densify at the beginning
         # ★ 2026-10-09 低解析度起步（使用者：DLSS 式，前期顆數多時壓低逐像素／逐配對負載）
@@ -1104,6 +1109,10 @@ class GaussianSplatting(LightningModule):
         _prof.mark("3 forward（光柵化）")
         # metrics
         metrics, prog_bar = self.metric.get_train_metrics(self, self.gaussian_model, global_step, batch, outputs)
+        if self._is_w is not None and self._is_w != 1.0:
+            metrics["loss"] = metrics["loss"] * self._is_w           # ★ 11-29 不偏重要性抽樣：期望的目標函數不變
+            if "extra_loss" in metrics:
+                metrics["extra_loss"] = metrics["extra_loss"] * self._is_w
         _prof.mark("4 loss（L1+SSIM+正則）")
         if self._train_log_due(global_step):
             self.log_metrics(metrics, prog_bar, prefix="train", on_step=True, on_epoch=False)
@@ -1131,6 +1140,12 @@ class GaussianSplatting(LightningModule):
         else:
             self.manual_backward(metrics["loss"])
         _prof.mark("6 backward")
+        if _vis is not None:                                           # ★ 11-29 記這個視角的 |g|（除掉 w＝沒加權的）與配對數
+            _gm = self.gaussian_model.gaussians["means"].grad
+            _gn = float(_gm.norm()) / max(float(self._is_w or 1.0), 1e-12) if _gm is not None else None
+            _pc = getattr(self.renderer, "_last_pairs_t", None)
+            _vis.update(image_info[0], _gn, float(_pc) if _pc is not None else None)
+            self.renderer._last_pairs_t = None
 
         self._finish_training_step(optimizers, schedulers, outputs, batch, global_step)
         _prof.end_step(self._prof_cls(global_step) if _prof.on else None)
