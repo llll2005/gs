@@ -41,7 +41,11 @@ print(f"[模型] N={N:,}、視角項 {K} 維 x 3 色版；基底 U {tuple(U.shap
 # (1) 秩 1 能量
 Md = M.to(dev)
 G = Md.transpose(1, 2) @ Md                                    # [N, 3, 3]：奇異值² ＝ G 的特徵值（比對 1600 萬個小矩陣做 SVD 輕）
-ev, evec = torch.linalg.eigh(G)
+_ev, _evec = [], []
+for _s in range(0, N, 1_000_000):                              # cusolver 的批次大小有上限 => 分段
+    _a, _b = torch.linalg.eigh(G[_s:_s + 1_000_000])
+    _ev.append(_a); _evec.append(_b)
+ev, evec = torch.cat(_ev), torch.cat(_evec); del _ev, _evec
 e = ev.flip(-1).clamp_min(0)
 frac = (e[:, 0] / e.sum(-1).clamp_min(1e-20)).cpu()
 tot = e.sum(-1).cpu()
