@@ -116,6 +116,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             reseed_opacity: float = 0.5,
             reseed_scale_px: float = 1.5,
             surf_thick_ratio: float = 0.0,
+            trim_min_px: float = 0.0,
     ):
         """`skip_surf_normal`（2026-08-26）：True 時不計算 `surf_normal`。
 
@@ -180,6 +181,10 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   （相對尺度，不用場景公尺），渲染取沿射線的 3D 高斯最大響應（cuda_rasterizer/auxiliary.h thickRho）。訓練與評估都開；0＝關。
         #   模型若有 property `thick`（換塊評測時由工具放進來：候選塊＝比例、其他塊＝0）就逐顆用它，否則全部用這個比例。
         self.surf_thick_ratio = float(surf_thick_ratio)
+        # ★ 2026-11-29 第二輪自主研究方向 1：解析度感知 trim。每次 trim 都在低解析度（0.35／0.5／0.75 倍）量 V/C；
+        #   在該解析度每視角平均評估像素 < trim_min_px 的面元（解析不出來，V/C 的排名接近亂數：0.35 倍與全解析度最低 10% 只重疊 55%，
+        #   照 0.35 倍的 V/C 一次剪 10% 是 −0.42 dB、全解析度量是 −0.12）這輪不參與排名、不剪，等更高解析度再判。0＝關。
+        self.trim_min_px = float(trim_min_px)
         # ★ 2026-11-21 晚 紀錄/實驗分析/40：空拍相機只觀測得到 16 維 SH 裡的約 10 維（每色版），最弱 3 維完全看不到。
         #   sh_proj_k > 0：SH 升到最高階後，每步 optimizer 更新完把 SH 係數投影到這塊訓練相機幾何算出的 k 維可觀測子空間（DC＋高階前 k−1 維，保留 DC 版）
         #   （基底＝M̄＝mean_i M_i/tr(M_i) 的特徵向量，M_i＝Σ_可見相機 Y(d)Y(d)^T，只用相機視錐、不渲染；第一次觸發時算）。
@@ -238,8 +243,10 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   v      剪 V 最低的（總貢獻；不除以成本 => 不偏好小足跡）
         #   inv_vc 剪 V/C 最高的（使用者「vpc 的判準反過來跑」：小而實的先剪，留下大而淡的筆觸）
         # ★ 2026-11-29 rc／r：價值改成「拿掉它畫面會變多少」R＝Σ|α·dC/dα|²（backward 累加，光柵器 removal_acc；第二輪自主研究方向 1）
-        if trim_running_score not in ("vc", "v", "inv_vc", "rc", "r"):
-            raise ValueError(f"trim_running_score 只能是 vc／v／inv_vc／rc／r（收到 {trim_running_score!r}）")
+        # ★ 2026-11-29 rkvr：V/C 的名次與 R 的名次取平均（離線一次剪 10%：V/C −0.116、R −0.147、名次平均 −0.043 dB；剪 20%：−0.423／−0.293／−0.095；
+        #   V/C 看不到「後面一樣的重複層」、R 看不到「成對重複」（兩顆各自拿掉都沒差、一起拿掉就破洞），兩者的失敗互補）
+        if trim_running_score not in ("vc", "v", "inv_vc", "rc", "r", "rkvr"):
+            raise ValueError(f"trim_running_score 只能是 vc／v／inv_vc／rc／r／rkvr（收到 {trim_running_score!r}）")
         self.trim_running_score = trim_running_score
         # ★ 2026-11-11 規格 2 §3 B1 落後貢獻計價（`紀錄/new_archived/規格與交接/規格2_表面補貨與落後貢獻計價_1111.md`）：λ＞0 時累加式 trim 的分數＝(V/C)·max(1 − λ·ρ, 0)，
         #   ρ＝這顆在「有可靠表面深度」的像素上的貢獻裡、交點深度落在上限（metric depth_cap_map）後面的比例（光柵器逐顆兩筆帳，只在有上限圖的完整路徑步累加）。
@@ -691,7 +698,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
         # ★ 2026-11-29 移除影響 R 的累加器（trim_running_score rc／r；只在累加 V/C 的 lean 訓練步，backward 原子加進 _trim_state["R"]）
         _racc = None
         if _lean and not record_transmittance and getattr(self, "trim_running_vc", False) and not getattr(self, "_acc_stop", False) \
-                and str(getattr(self, "trim_running_score", "vc")) in ("rc", "r"):
+                and str(getattr(self, "trim_running_score", "vc")) in ("rc", "r", "rkvr"):
             import diff_trim_surfel_rasterization as _R
             if not getattr(_R, "REMOVAL_ACC_SUPPORTED", False):
                 raise RuntimeError("trim_running_score rc／r 需要光柵器的 removal_acc —— 沒重編")
@@ -1084,9 +1091,18 @@ class SepDepthTrim2DGSRenderer(Renderer):
         V, C = st["V"], st["C"]
         seen = C > 0
         _rs = str(getattr(self, "trim_running_score", "vc") or "vc")
-        if _rs in ("rc", "r"):
+        if _rs in ("rc", "r", "rkvr"):
             R = self._trim_state(pc, ("R",))["R"]
-            _base = R if _rs == "r" else R / torch.clamp_min(C, 1.0)
+            if _rs == "rkvr":
+                def _rk(x):                                   # 被看到的顆粒裡的名次（0～1）
+                    r = torch.zeros_like(x)
+                    idx = torch.nonzero(seen).reshape(-1)
+                    o = torch.argsort(x[idx])
+                    r[idx[o]] = torch.arange(idx.numel(), device=x.device, dtype=x.dtype) / max(idx.numel() - 1, 1)
+                    return r
+                _base = 0.5 * (_rk(V / torch.clamp_min(C, 1.0)) + _rk(R))
+            else:
+                _base = R if _rs == "r" else R / torch.clamp_min(C, 1.0)
         else:
             _base = V if _rs == "v" else V / torch.clamp_min(C, 1.0)
         if _rs == "inv_vc":
@@ -1120,7 +1136,15 @@ class SepDepthTrim2DGSRenderer(Renderer):
             _low0 = (_score0, okev & (rho > 0.5))
         if _rs != "vc" and not getattr(self, "_rs_announced", False):
             self._rs_announced = True
-            print(f"[trim-running] ✅ 判準 {_rs}（" + {"v": "只看總貢獻 V", "inv_vc": "反過來：剪 V/C 最高的", "rc": "移除影響 R／覆蓋 C", "r": "只看移除影響 R"}[_rs] + "）", flush=True)
+            print(f"[trim-running] ✅ 判準 {_rs}（" + {"v": "只看總貢獻 V", "inv_vc": "反過來：剪 V/C 最高的", "rc": "移除影響 R／覆蓋 C", "r": "只看移除影響 R", "rkvr": "V/C 名次與移除影響 R 名次的平均"}[_rs] + "）", flush=True)
+        _mpx = float(getattr(self, "trim_min_px", 0.0) or 0.0)
+        if _mpx > 0 and n_views > 0:
+            _unres = seen & (C / float(n_views) < _mpx)          # 這個窗口的解析度下解析不出來 => 這輪不剪
+            score = torch.where(_unres, torch.full_like(score, float("inf")), score)
+            seen = seen & ~_unres
+            _rs_now = float(getattr(module, "_res_now", 1.0) or 1.0)
+            print(f"[trim-minpx] step {step}（解析度 x{_rs_now:g}）：每視角 < {_mpx:g} px 的 {int(_unres.sum()):,} 顆這輪不排名"
+                  f"（{100 * float(_unres.sum()) / max(int((C > 0).sum()), 1):.1f}% 的被看到顆粒）", flush=True)
         n_seen = int(seen.sum())
         k_cut = int(self.prune_ratio * pc.get_xyz.shape[0])
         thr = torch.kthvalue(score.float().cpu(), max(1, min(k_cut, n_seen))).values.to(score.device) if n_seen > 0 and k_cut > 0 else None
