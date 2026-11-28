@@ -467,6 +467,15 @@ void SetDepthCapGradMode(int mode)
 //   dtex＝同形狀（backward 前歸零、累加 dL/dg；forward 時可給空張量）；tex 空張量＝關。
 // ★ 2026-11-29 固定厚度（forward.cu g_thk／backward.cu g_thk_b）：thk＝CUDA 上連續 float32 [P, 4]（Cu, Cv, Cw, s_w）；
 //   dthk＝同形狀（backward 前歸零；forward 時可給空張量）；ext＝[P, 2]（forward 的 preprocess 寫、backward 讀；兩次要同一個張量）。thk 空張量＝關。
+// ★ 2026-11-29 移除影響 R（backward.cu g_racc_b）：racc＝CUDA 上連續 float32 [P]（呼叫端歸零、跨步累加）；空張量＝關。
+void SetRemovalAcc(const torch::Tensor& racc)
+{
+	if (racc.numel() == 0) { CudaRasterizer::Rasterizer::setRemovalAcc(nullptr); return; }
+	TORCH_CHECK(racc.is_cuda() && racc.scalar_type() == at::kFloat && racc.is_contiguous() && racc.dim() == 1,
+	            "removal_acc 必須是 CUDA 上連續的 float32 [P]");
+	CudaRasterizer::Rasterizer::setRemovalAcc(racc.data_ptr<float>());
+}
+
 void SetSurfThick(const torch::Tensor& thk, const torch::Tensor& dthk, const torch::Tensor& ext)
 {
 	if (thk.numel() == 0) { CudaRasterizer::Rasterizer::setSurfThick(nullptr, nullptr, nullptr); return; }

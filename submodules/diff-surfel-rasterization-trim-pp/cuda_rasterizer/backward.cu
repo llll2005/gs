@@ -61,6 +61,11 @@ __device__ const float4* g_thk_b = nullptr;
 __device__ float4* g_dthk_b = nullptr;
 __device__ const float2* g_thk_ext_b = nullptr;
 static bool s_thk_on_b = false;
+// ★ 2026-11-29 第二輪自主研究 方向 1：移除影響 R_i = sum_p |delta_p|^2，delta_p = −alpha_i·dC_p/dalpha_i（alpha 合成對每顆 alpha 仿射 => 精確）。
+//   dC/dalpha = T_i (c_i − c_back) − T_final/(1−alpha_i)·bg（與 dL_dalpha 同一組量）；只在 lean 的 renderCUDA_opt 累加（同 V/C 只在 lean forward 累加）。
+//   g_racc_b＝每顆累加器（呼叫端歸零、跨步累加）；nullptr＝關（逐位元不變）。
+__device__ float* g_racc_b = nullptr;
+static bool s_rac_on_b = false;
 namespace cg = cooperative_groups;
 
 // Backward pass for conversion of spherical harmonics to RGB for
@@ -782,7 +787,7 @@ renderCUDA(
 //        （dL_dweight／last_dL_dT 回傳到 alpha、dL_dmd -> dL_dz 經交點深度到 transMat；次像素分支加到 transMat[8]）；
 //        法線／深度／alpha 累積／中位深度的梯度照樣不算（呼叫端保證那些通道沒進 loss）。DST=false 時程式路徑與舊版相同。
 #define OPT_NG 16
-template <uint32_t C, bool ABS, bool SAT, bool RED, bool DST, bool TEX = false, bool THK = false>
+template <uint32_t C, bool ABS, bool SAT, bool RED, bool DST, bool TEX = false, bool THK = false, bool RAC = false>
 __global__ void __launch_bounds__(BLOCK_X * BLOCK_Y)
 renderCUDA_opt(
 	const uint2* __restrict__ ranges,
@@ -817,7 +822,8 @@ renderCUDA_opt(
 	//   沒被混合的配對對每個像素都是 valid=false（條件逐條相同：contributor<last、NEAR_PLANE、power、alpha>=1/255）=> 梯度恆 0。
 	//   每批載入時用 warp ballot＋前綴和把 bit=1 的依原順序擠到 shared 前段，只迭代這些 => 處理的有效配對與順序完全相同。
 	static_assert(!(TEX && THK), "面內亮度漸變與固定厚度不能同時開");
-	constexpr int NG = TEX ? OPT_NG + 2 : (THK ? OPT_NG + 3 : OPT_NG);   // ★ 11-28 面內亮度漸變：g[16]、g[17]＝dL/dg；★ 11-29 固定厚度：g[16..18]＝dL/dC
+	static_assert(!(TEX && RAC), "面內亮度漸變與移除影響累加不能同時開");
+	constexpr int NG = (TEX ? OPT_NG + 2 : (THK ? OPT_NG + 3 : OPT_NG)) + (RAC ? 1 : 0);   // ★ 11-29 RAC：最後一格＝alpha^2·|dC/dalpha|^2   // ★ 11-28 面內亮度漸變：g[16]、g[17]＝dL/dg；★ 11-29 固定厚度：g[16..18]＝dL/dC
 	auto block = cg::this_thread_block();
 	auto warp = cg::tiled_partition<32>(block);
 	const uint32_t horizontal_blocks = (W + BLOCK_X - 1) / BLOCK_X;
@@ -1018,13 +1024,17 @@ renderCUDA_opt(
 							tf = fmaxf(0.f, u); tex_grad = (u > 0.f);
 						}
 						if (!TEX) {
+						float rr = 0.f;                                                   // ★ 11-29 RAC（RAC＝false 時編譯器整段消掉）
+						const float tbg = RAC ? T_final / (1.f - alpha) : 0.f;
 						for (int ch = 0; ch < C; ch++) {
 							const float c = collected_colors[ch * BLOCK_SIZE + j];
 							accum_rec[ch] = last_alpha * last_color[ch] + (1.f - last_alpha) * accum_rec[ch];
 							last_color[ch] = c;
 							dL_dalpha += (c - accum_rec[ch]) * dL_dpixel[ch];
 							g[ch] = dchannel_dcolor * dL_dpixel[ch];
+							if (RAC) { const float dd = T * (c - accum_rec[ch]) - tbg * bg_color[ch]; rr += dd * dd; }
 						}
+						if (RAC) g[NG - 1] = alpha * alpha * rr;
 						} else {
 						for (int ch = 0; ch < C; ch++) {
 							const float c = collected_colors[ch * BLOCK_SIZE + j];
@@ -1139,6 +1149,7 @@ renderCUDA_opt(
 				}
 				atomicAdd(&dL_dopacity[gid], g[15]);
 				if (TEX && (g[NG - 2] != 0.f || g[NG - 1] != 0.f)) { atomicAdd(&g_dtex_b[gid].x, g[NG - 2]); atomicAdd(&g_dtex_b[gid].y, g[NG - 1]); }
+				if (RAC && g[NG - 1] != 0.f) atomicAdd(&g_racc_b[gid], g[NG - 1]);   // ★ 11-29 移除影響
 				if (THK && (g[OPT_NG] != 0.f || g[OPT_NG + 1] != 0.f || g[OPT_NG + 2] != 0.f)) {   // ★ 11-29 固定厚度
 					atomicAdd(&g_dthk_b[gid].x, g[OPT_NG]); atomicAdd(&g_dthk_b[gid].y, g[OPT_NG + 1]); atomicAdd(&g_dthk_b[gid].z, g[OPT_NG + 2]); }
 			}
@@ -1160,6 +1171,7 @@ renderCUDA_opt(
 					if (s_g[NG - 2][t] != 0.f) atomicAdd(&g_dtex_b[gid].x, s_g[NG - 2][t]);
 					if (s_g[NG - 1][t] != 0.f) atomicAdd(&g_dtex_b[gid].y, s_g[NG - 1][t]);
 				}
+				if (RAC && s_g[NG - 1][t] != 0.f) atomicAdd(&g_racc_b[gid], s_g[NG - 1][t]);   // ★ 11-29 移除影響
 				if (THK) {   // ★ 11-29 固定厚度
 					if (s_g[OPT_NG][t] != 0.f) atomicAdd(&g_dthk_b[gid].x, s_g[OPT_NG][t]);
 					if (s_g[OPT_NG + 1][t] != 0.f) atomicAdd(&g_dthk_b[gid].y, s_g[OPT_NG + 1][t]);
@@ -1639,6 +1651,12 @@ void BACKWARD::setDepthCap(const float* cap_inv, int n)
 }
 
 // ★ 2026-11-13 規格 3 §4-3：B 的梯度模式（0＝現狀、3＝只補前面）
+void BACKWARD::setRemovalAcc(float* racc)
+{
+	cudaMemcpyToSymbol(g_racc_b, &racc, sizeof(float*));
+	s_rac_on_b = (racc != nullptr);
+}
+
 void BACKWARD::setSurfThick(const float* thk, float* dthk, const float* ext)
 {
 	const float4* t = reinterpret_cast<const float4*>(thk);
@@ -1715,9 +1733,11 @@ void BACKWARD::render(
 	const float* xc_ptr = (flags & 2048) ? aih : nullptr;   // ★ 11-21 幾何配對遮罩（只給 renderCUDA；opt 路徑有配對位元）
 	if (!geom && (sat || red || pbit || dst || zskip)) {
 #define OPT_ARGS ranges, point_list, W, H, bg_color, means2D, normal_opacity, transMats, colors, final_Ts, n_contrib, dL_dpixels, dL_dtransMat, dL_dmean2D, dL_dopacity, dL_dcolors, (pbit ? pair_used : nullptr), (dst ? dL_depths : nullptr), zskip, s_aih_conv
-#define OPT_L(A, S, R, D) do { if (s_tex_on_b) renderCUDA_opt<NUM_CHANNELS, A, S, R, D, true, false> << <grid, block >> >(OPT_ARGS); \
-                              else if (s_thk_on_b) renderCUDA_opt<NUM_CHANNELS, A, S, R, D, false, true> << <grid, block >> >(OPT_ARGS); \
-                              else renderCUDA_opt<NUM_CHANNELS, A, S, R, D, false, false> << <grid, block >> >(OPT_ARGS); } while (0)
+#define OPT_L(A, S, R, D) do { if (s_tex_on_b) renderCUDA_opt<NUM_CHANNELS, A, S, R, D, true, false, false> << <grid, block >> >(OPT_ARGS); \
+                              else if (s_thk_on_b && s_rac_on_b) renderCUDA_opt<NUM_CHANNELS, A, S, R, D, false, true, true> << <grid, block >> >(OPT_ARGS); \
+                              else if (s_thk_on_b) renderCUDA_opt<NUM_CHANNELS, A, S, R, D, false, true, false> << <grid, block >> >(OPT_ARGS); \
+                              else if (s_rac_on_b) renderCUDA_opt<NUM_CHANNELS, A, S, R, D, false, false, true> << <grid, block >> >(OPT_ARGS); \
+                              else renderCUDA_opt<NUM_CHANNELS, A, S, R, D, false, false, false> << <grid, block >> >(OPT_ARGS); } while (0)
 #define OPT_SR(A, D) { if (sat && red) OPT_L(A, true, true, D); else if (sat) OPT_L(A, true, false, D); else if (red) OPT_L(A, false, true, D); else OPT_L(A, false, false, D); }
 		if (dst) { if (absg) OPT_SR(true, true) else OPT_SR(false, true) }
 		else     { if (absg) OPT_SR(true, false) else OPT_SR(false, false) }

@@ -318,6 +318,12 @@ void CudaRasterizer::Rasterizer::setDepthCapAcc(float* bh, float* tot)
 
 // ★ 2026-11-28 面內亮度漸變：forward 只讀 tex；backward 讀 tex、寫 dtex
 // ★ 2026-11-29 固定厚度：forward 讀 thk、寫 ext（preprocess）；backward 讀 thk／ext、寫 dthk
+// ★ 2026-11-29 移除影響 R：只有 backward（lean 的 renderCUDA_opt）寫
+void CudaRasterizer::Rasterizer::setRemovalAcc(float* racc)
+{
+	BACKWARD::setRemovalAcc(racc);
+}
+
 void CudaRasterizer::Rasterizer::setSurfThick(const float* thk, float* dthk, float* ext)
 {
 	FORWARD::setSurfThick(thk, ext);

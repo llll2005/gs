@@ -32,7 +32,9 @@ def rasterize_gaussians(
     sh_adam=None,
     surf_tex=None,
     surf_thick=None,
+    removal_acc=None,
 ):
+    # ★ 2026-11-29 removal_acc＝移除影響 R 的逐顆累加器 [N] float32（None＝關；只在 backward 的 lean 路徑累加；不可微）
     # ★ 2026-11-29 surf_thick＝固定厚度 [N, 4]＝(Cu, Cv, Cw, s_w)（None＝關；見 cuda_rasterizer/auxiliary.h thickRho；renderer 算、可微）
     # ★ 2026-11-28 surf_tex＝面內亮度漸變 [N, 2]（None＝關；見 cuda_rasterizer/forward.cu g_tex）
     # ★ 2026-10-24 sh_rest 非 None => SH 分開存放（sh＝dc (N,1,3)、sh_rest＝(N,M-1,3)，省掉每步的 torch.cat）；
@@ -52,6 +54,7 @@ def rasterize_gaussians(
         sh_adam,
         surf_tex,
         surf_thick,
+        removal_acc,
     )
 
 class _RasterizeGaussians(torch.autograd.Function):
@@ -71,6 +74,7 @@ class _RasterizeGaussians(torch.autograd.Function):
         sh_adam=None,
         surf_tex=None,
         surf_thick=None,
+        removal_acc=None,
     ):
         if surf_tex is not None and surf_thick is not None:
             raise ValueError("面內亮度漸變（surf_tex）與固定厚度（surf_thick）不能同時開")
@@ -199,6 +203,7 @@ class _RasterizeGaussians(torch.autograd.Function):
         ctx.sh_adam = sh_adam
         ctx.surf_tex = surf_tex
         ctx.surf_thick = surf_thick
+        ctx.removal_acc = removal_acc
         ctx.surf_thick_ext = _thk_ext
         # ★ 2026-09-21：`tiles` = 逐顆 tile 數（精確的 binning 成本）。整數張量、不可微，
         #   明確標記以免 autograd 為它建圖。見 rasterizer.h 的長註解。
@@ -310,6 +315,9 @@ class _RasterizeGaussians(torch.autograd.Function):
             _C.set_depth_cap(_cap)
             if _cgm:
                 _C.set_depth_cap_grad_mode(_cgm)
+        _racc = getattr(ctx, "removal_acc", None)
+        if _racc is not None:                             # ★ 11-29 移除影響 R：backward 期間設定、kernel 原子加進去
+            _C.set_removal_acc(_racc)
         _thk = getattr(ctx, "surf_thick", None)
         grad_thk = None
         if _thk is not None:                              # ★ 11-29 固定厚度：backward 期間再設一次（同一個外擴緩衝）、累加 dL/dC
@@ -341,6 +349,8 @@ class _RasterizeGaussians(torch.autograd.Function):
                 _C.set_surf_tex(_empty_like_dev(means3D), _empty_like_dev(means3D))
             if _thk is not None:
                 _C.set_surf_thick(_empty_like_dev(means3D), _empty_like_dev(means3D), _empty_like_dev(means3D))
+            if _racc is not None:
+                _C.set_removal_acc(_empty_like_dev(means3D))
 
         if sh_adam is not None and len(sh_adam) > 6 and isinstance(sh_adam[6], dict):
             sh_adam[6]["g_dc"], sh_adam[6]["g_rest"] = grad_sh, grad_sh_rest
@@ -358,6 +368,7 @@ class _RasterizeGaussians(torch.autograd.Function):
             None,
             grad_tex,
             grad_thk,
+            None,
         )
 
         return grads
@@ -455,7 +466,7 @@ class GaussianRasterizer(nn.Module):
         return visible
 
     def forward(self, means3D, means2D, opacities, shs = None, colors_precomp = None, scales = None, rotations = None, cov3D_precomp = None,
-                shs_rest = None, sh_adam = None, surf_tex = None, surf_thick = None):
+                shs_rest = None, sh_adam = None, surf_tex = None, surf_thick = None, removal_acc = None):
 
         raster_settings = self.raster_settings
 
@@ -493,6 +504,7 @@ class GaussianRasterizer(nn.Module):
             sh_adam,
             surf_tex,
             surf_thick,
+            removal_acc,
         )
 
 
@@ -500,6 +512,8 @@ class GaussianRasterizer(nn.Module):
 SURF_TEX_SUPPORTED = True
 # ★ 2026-11-29 固定厚度（surf_thick）
 SURF_THICK_SUPPORTED = True
+# ★ 2026-11-29 移除影響 R 的累加器（removal_acc）
+REMOVAL_ACC_SUPPORTED = True
 # ★ 2026-10-24 呼叫端（renderer）用它判斷這份光柵器支不支援 SH 分開存放／SH Adam 融進 backward（沒重編 => 屬性不存在 => 當場報錯）
 SH_SPLIT_SUPPORTED = True
 _EMPTY_DEV = {}

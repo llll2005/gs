@@ -237,8 +237,9 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   vc     剪 V/C 最低的（現行：單位覆蓋像素貢獻最少的＝大而淡的先剪 => 留下小而實的）
         #   v      剪 V 最低的（總貢獻；不除以成本 => 不偏好小足跡）
         #   inv_vc 剪 V/C 最高的（使用者「vpc 的判準反過來跑」：小而實的先剪，留下大而淡的筆觸）
-        if trim_running_score not in ("vc", "v", "inv_vc"):
-            raise ValueError(f"trim_running_score 只能是 vc／v／inv_vc（收到 {trim_running_score!r}）")
+        # ★ 2026-11-29 rc／r：價值改成「拿掉它畫面會變多少」R＝Σ|α·dC/dα|²（backward 累加，光柵器 removal_acc；第二輪自主研究方向 1）
+        if trim_running_score not in ("vc", "v", "inv_vc", "rc", "r"):
+            raise ValueError(f"trim_running_score 只能是 vc／v／inv_vc／rc／r（收到 {trim_running_score!r}）")
         self.trim_running_score = trim_running_score
         # ★ 2026-11-11 規格 2 §3 B1 落後貢獻計價（`紀錄/new_archived/規格與交接/規格2_表面補貨與落後貢獻計價_1111.md`）：λ＞0 時累加式 trim 的分數＝(V/C)·max(1 − λ·ρ, 0)，
         #   ρ＝這顆在「有可靠表面深度」的像素上的貢獻裡、交點深度落在上限（metric depth_cap_map）後面的比例（光柵器逐顆兩筆帳，只在有上限圖的完整路徑步累加）。
@@ -687,6 +688,21 @@ class SepDepthTrim2DGSRenderer(Renderer):
                 _sw = _thk[:, 3].detach()
                 print(f"[surf-thick] ✅ 首次觸發：固定厚度交給光柵器 {tuple(_thk.shape)}，"
                       f"有厚度 {int((_sw > 0).sum()):,} 顆、s_w 中位 {float(_sw[_sw > 0].median()) if bool((_sw > 0).any()) else 0.0:.3g}", flush=True)
+        # ★ 2026-11-29 移除影響 R 的累加器（trim_running_score rc／r；只在累加 V/C 的 lean 訓練步，backward 原子加進 _trim_state["R"]）
+        _racc = None
+        if _lean and not record_transmittance and getattr(self, "trim_running_vc", False) and not getattr(self, "_acc_stop", False) \
+                and str(getattr(self, "trim_running_score", "vc")) in ("rc", "r"):
+            import diff_trim_surfel_rasterization as _R
+            if not getattr(_R, "REMOVAL_ACC_SUPPORTED", False):
+                raise RuntimeError("trim_running_score rc／r 需要光柵器的 removal_acc —— 沒重編")
+            if n_in is not None:
+                raise NotImplementedError("移除影響 R 不支援塊外池")
+            if _tex is not None:
+                raise RuntimeError("移除影響 R 與面內亮度漸變不能同時開")
+            _racc = self._trim_state(pc, ("V", "C", "R"))["R"]
+            if not getattr(self, "_racc_announced", False):
+                self._racc_announced = True
+                print(f"[trim-removal] ✅ 首次觸發：backward 累加移除影響 R＝Σ|α·dC/dα|²（{_racc.numel():,} 顆）；trim 判準 {self.trim_running_score}", flush=True)
         # Rasterize visible Gaussians to image, obtain their radii (on screen).
         output = rasterizer(
             means3D=means3D,
@@ -700,6 +716,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             **({"shs_rest": shs_rest, "sh_adam": _sh_adam} if shs_rest is not None else {}),
             **({"surf_tex": _tex} if _tex is not None else {}),
             **({"surf_thick": _thk} if _thk is not None else {}),
+            **({"removal_acc": _racc} if _racc is not None else {}),
         )
 
         if kwargs.get("_audit", False):
@@ -1046,7 +1063,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
         print(f"[trim-hidden] step {step}：增生後窗口 {window} 步（{int(st.get('views', 0))} 個視角）｜畫面內 >= {k} 次但覆蓋 0 => 刪 {n_h:,}／{N:,} 顆"
               f"（其中 o > 0.5：{n_op:,}）｜剩 {pc.get_xyz.shape[0]:,}", flush=True)
         n = pc.get_xyz.shape[0]
-        for _k in ("V", "C", "F", "M"):
+        for _k in ("V", "C", "F", "M", "R"):
             if _k in pc._trim_state:
                 pc._trim_state[_k] = torch.zeros(n, device=pc.get_xyz.device)
         pc._trim_state["views"] = 0
@@ -1062,7 +1079,11 @@ class SepDepthTrim2DGSRenderer(Renderer):
         V, C = st["V"], st["C"]
         seen = C > 0
         _rs = str(getattr(self, "trim_running_score", "vc") or "vc")
-        _base = V if _rs == "v" else V / torch.clamp_min(C, 1.0)
+        if _rs in ("rc", "r"):
+            R = self._trim_state(pc, ("R",))["R"]
+            _base = R if _rs == "r" else R / torch.clamp_min(C, 1.0)
+        else:
+            _base = V if _rs == "v" else V / torch.clamp_min(C, 1.0)
         if _rs == "inv_vc":
             _base = -_base                                                                   # 剪 V/C 最高的
         score = torch.where(seen, _base, torch.full_like(V, float("inf")))   # 沒被看到 => 這輪不剪
@@ -1094,7 +1115,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             _low0 = (_score0, okev & (rho > 0.5))
         if _rs != "vc" and not getattr(self, "_rs_announced", False):
             self._rs_announced = True
-            print(f"[trim-running] ✅ 判準 {_rs}（{'只看總貢獻 V' if _rs == 'v' else '反過來：剪 V/C 最高的'}）", flush=True)
+            print(f"[trim-running] ✅ 判準 {_rs}（" + {"v": "只看總貢獻 V", "inv_vc": "反過來：剪 V/C 最高的", "rc": "移除影響 R／覆蓋 C", "r": "只看移除影響 R"}[_rs] + "）", flush=True)
         n_seen = int(seen.sum())
         k_cut = int(self.prune_ratio * pc.get_xyz.shape[0])
         thr = torch.kthvalue(score.float().cpu(), max(1, min(k_cut, n_seen))).values.to(score.device) if n_seen > 0 and k_cut > 0 else None
@@ -1169,7 +1190,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
         pc._trim_state["V"] = torch.zeros(pc.get_xyz.shape[0], device=pc.get_xyz.device)
         pc._trim_state["C"] = torch.zeros(pc.get_xyz.shape[0], device=pc.get_xyz.device)
         pc._trim_state["views"] = 0
-        for _k in ("M", "F"):
+        for _k in ("M", "F", "R"):
             if _k in pc._trim_state:
                 pc._trim_state[_k] = torch.zeros(pc.get_xyz.shape[0], device=pc.get_xyz.device)
         for _k in ("BVc", "BVb"):           # ★ 11-11 落後計價的帳不歸零、指數衰減（跟得上顆粒移動）；剪枝已由 _prune_points 同步
@@ -1426,7 +1447,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
                     pc = module.gaussian_model
                     self._vis_snap(pc, step)
                     n = pc.get_xyz.shape[0]
-                    for _k in ("V", "C", "M", "F"):
+                    for _k in ("V", "C", "M", "F", "R"):
                         if _k in pc._trim_state:
                             pc._trim_state[_k] = torch.zeros(n, device=pc.get_xyz.device)
                     pc._trim_state["views"] = 0
