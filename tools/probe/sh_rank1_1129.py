@@ -20,6 +20,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--ckpt", default="outputs/lab/fs1122_base10_f32/checkpoints/merged.ckpt")
 ap.add_argument("--test_dir", default="data/matrix_city/aerial/test/block_all_test_official2")
 ap.add_argument("--stride", type=int, default=1)
+ap.add_argument("--only", nargs="*", default=[], help="只跑這幾個替換（標籤開頭字）；空＝全部")
 a = ap.parse_args()
 
 from internal.utils.gaussian_model_loader import GaussianModelLoader
@@ -63,13 +64,15 @@ for lab, x in (("色調與白色", cw), ("色調與 DC 顏色方向", cd)):
     print(f"  {lab}的 |cos| p10/中位/p90 = {qq[0]:.3f} / {qq[1]:.3f} / {qq[2]:.3f}", flush=True)
 
 # (2) 不重訓的替換
-r1 = (Md @ t[:, :, None]) @ t[:, None, :]                      # 秩 1，自由色調（M 投影到 t）
 def proj_tint(T):                                              # 秩 1、色調固定為 T（[N,3] 單位向量）：a = M T
     T = T / T.norm(dim=-1, keepdim=True).clamp_min(1e-6)
     return (Md @ T[:, :, None]) @ T[:, None, :]
-variants = [("原樣（8 維）", Md), ("秩 1、自由色調（7+2 個）", r1),
-            ("秩 1、色調＝白（7 個）", proj_tint(w.expand(N, 3))), ("秩 1、色調＝DC 顏色（7 個）", proj_tint(c0)),
-            ("只留 DC", torch.zeros_like(Md))]
+# ★ 用到才算（16M 顆一次全部算好會爆顯存）
+variants = [("原樣（8 維）", lambda: Md), ("秩 1、自由色調（7+2 個）", lambda: proj_tint(t)),
+            ("秩 1、色調＝白（7 個）", lambda: proj_tint(w.expand(N, 3))), ("秩 1、色調＝DC 顏色（7 個）", lambda: proj_tint(c0)),
+            ("只留 DC", lambda: torch.zeros_like(Md))]
+if a.only:
+    variants = [v for v in variants if any(v[0].startswith(o) for o in a.only)]
 model, renderer, _ = GaussianModelLoader.initialize_model_and_renderer_from_checkpoint_file(a.ckpt, device=dev, eval_mode=True)
 for f in ("absgrad_gate", "bwd_sat_skip", "bwd_reduce", "record_reduce", "tile_cull", "lean_train"):
     if hasattr(renderer, f):
@@ -83,8 +86,10 @@ bg = torch.zeros(3, device=dev)
 gts = {}
 Ud = U.to(dev)
 print(f"\n=== (2) 不重訓直接替換，MatrixCity test {len(sel)} 幀 ===", flush=True)
-for lab, Mv in variants:
-    rest = torch.einsum("lk,nkc->nlc", Ud, Mv)
+for lab, mk in variants:
+    Mv = mk()
+    rest = torch.einsum("lk,nkc->nlc", Ud, Mv); del Mv
+    torch.cuda.empty_cache()
     shs = torch.cat([props["shs"][:, :1, :], rest.to(props["shs"].dtype)], 1)
     model.properties = dict(props, shs=shs)
     ps, ss, ls = [], [], []
@@ -100,4 +105,5 @@ for lab, Mv in variants:
             ps.append(float(-10 * torch.log10(((out - gt) ** 2).mean().clamp_min(1e-12))))
             ss.append(float(ssim_fn(out, gt))); ls.append(float(lp(out[None], gt[None])))
     print(f"  {lab:<24} PSNR {np.mean(ps):.3f}  SSIM {np.mean(ss):.4f}  LPIPS {np.mean(ls):.4f}", flush=True)
+    model.properties = props; del rest, shs; torch.cuda.empty_cache()
 print("DONE", flush=True)
