@@ -192,8 +192,11 @@ def main():
         print(f"[區域] 第 {B} 塊負責的像素佔畫面平均 {100 * frac:.1f}%", flush=True)
         _a0 = (bool(getattr(renderer, "alpha_max_999", False)), bool(getattr(renderer, "alpha_max_one", False)), float(getattr(renderer, "opacity_gain", 1.0)))
         for vn, cin in variants:
-            renderer.alpha_max_999, renderer.alpha_max_one, renderer.opacity_gain = valpha.get(vn, _a0)   # ★ 11-29 每個變體用自己訓練時的 alpha 上限／不透明度倍數
-            props = {k: (base[k] if cin is None else torch.cat([base[k][~mmask], cin[k]], 0)).to(dev) for k in base}
+            _va = valpha.get(vn, _a0)
+            renderer.alpha_max_999, renderer.alpha_max_one = _va[0], _va[1]   # ★ 11-29 每個變體用自己訓練時的 alpha 上限（整張畫面；0.99 -> 1 對其他塊影響 < 0.2% 像素）
+            renderer.opacity_gain = 1.0   # ★ 11-29 不透明度倍數只乘在換進來的那一塊（第一版乘在整個場景 => 其他 15 塊被改壞、整張 −1.4 dB）
+            _g = float(_va[2]) if len(_va) > 2 else 1.0
+            props = {k: (base[k] if cin is None else torch.cat([base[k][~mmask], (cin[k] * _g if (k == "opacities" and _g != 1.0) else cin[k])], 0)).to(dev) for k in base}
             model.properties = props
             per = {}
             ms = []

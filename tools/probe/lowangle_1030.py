@@ -139,15 +139,17 @@ _A0 = (bool(getattr(renderer, "alpha_max_999", False)), bool(getattr(renderer, "
 
 def build(src):
     if src is None:
-        renderer.alpha_max_999, renderer.alpha_max_one, renderer.opacity_gain = _A0
+        renderer.alpha_max_999, renderer.alpha_max_one = _A0[0], _A0[1]; renderer.opacity_gain = _A0[2]
         return base
     pr, ck = act_props(src)
     thr = pr.pop("__thr", 0.0)
-    renderer.alpha_max_999, renderer.alpha_max_one, renderer.opacity_gain = pr.pop("__al", (False, False, 1.0))   # ★ 11-29 換進來的塊照它訓練時的 alpha 上限渲染（整張畫面同一個上限）
-    if renderer.alpha_max_999 or renderer.alpha_max_one or renderer.opacity_gain != 1.0:
-        print(f"  [alpha 上限] {'1' if renderer.alpha_max_one else '0.999'}、不透明度倍數 {renderer.opacity_gain:g}", flush=True)
+    _al = pr.pop("__al", (False, False, 1.0))
+    renderer.alpha_max_999, renderer.alpha_max_one = _al[0], _al[1]
+    renderer.opacity_gain = 1.0   # ★ 11-29 不透明度倍數只乘在換進來的那一塊（見下）   # ★ 11-29 換進來的塊照它訓練時的 alpha 上限渲染（整張畫面同一個上限）
+    if renderer.alpha_max_999 or renderer.alpha_max_one or float(_al[2]) != 1.0:
+        print(f"  [alpha 上限] {'1' if renderer.alpha_max_one else '0.999'}、換進來的塊不透明度倍數 {float(_al[2]):g}", flush=True)
     m = inbox(pr["means"], part_of(ck, "."), a.swap_block)
-    out = {k: torch.cat([base[k][keep], pr[k][m].float()]) for k in base}
+    out = {k: torch.cat([base[k][keep], pr[k][m].float() * (float(_al[2]) if (k == "opacities" and float(_al[2]) != 1.0) else 1.0)]) for k in base}
     if thr > 0 or "thick" in model._names:   # ★ 11-29 固定厚度：只有換進來的塊有厚度（基準顆粒 0＝原寫法）
         if "thick" not in model._names:
             model._names = tuple(model._names) + ("thick",)
