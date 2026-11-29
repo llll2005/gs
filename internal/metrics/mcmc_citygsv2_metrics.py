@@ -169,6 +169,9 @@ class MCMCCityGSV2Metrics(CityGSV2Metrics):
     block_mask_b_as_c: bool = False
     """★ 2026-11-28 使用者「排」（同類方法對照）：B 區（塊外且空、要求透明）當成 C（不計分）＝只遮掉塊外、不要求塊外透明
     （Mega-NeRF／HUG 式的塊外遮罩）。在讀遮罩時就把 2 改成 0，所有用遮罩的地方一致。預設關＝原行為。"""
+    block_mask_c_as: str = ""
+    """★ 2026-11-30 使用者「可以排ABC的量測」：C 區（第一表面在塊外但射線之後進入本塊、深度無效、交界帶；不計分）改當 "b"（要求透明）或 "a"（照常計分）。
+    在讀遮罩時就把 0 改成 2／1，所有用遮罩的地方一致。空字串＝原行為。"""
     block_mask_dir: str = ""
     """★ 2026-10-17 使用者「作」：塊外遮罩（`tools/block_mask44.py` 產的三值 PNG，以影像名命名；0=C 不計分、1=A 塊內、2=B 塊外且空）。
     動機：單塊模型 73~81% 顆粒在分區盒外、合併時全丟（研究總覽 資源表）。深度＝Depth Anything（只當前處理）。
@@ -495,6 +498,12 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
                     self._bm_bc_announced = True
                     print(f"[block-mask] ✅ 首次觸發 B 區當成不計分（block_mask_b_as_c）：{os.path.basename(str(name))} B 佔 {float((m == 2).float().mean()):.3f} -> 0", flush=True)
                 m = torch.where(m == 2, torch.zeros_like(m), m)
+            _cas = str(getattr(self.config, "block_mask_c_as", "") or "").lower()
+            if _cas in ("a", "b"):   # ★ 11-30 C 區改當 A／B
+                if not getattr(self, "_bm_ca_announced", False):
+                    self._bm_ca_announced = True
+                    print(f"[block-mask] ✅ 首次觸發 C 區改當 {_cas.upper()}（block_mask_c_as）：{os.path.basename(str(name))} C 佔 {float((m == 0).float().mean()):.3f}", flush=True)
+                m = torch.where(m == 0, torch.full_like(m, 1 if _cas == "a" else 2), m)
             cache[key] = m
         m = m.to(device, non_blocking=True)
         self._bm_dev = (key, m)
