@@ -88,6 +88,7 @@ def act_props(c):
     m, r, ck = GaussianModelLoader.initialize_model_and_renderer_from_checkpoint_file(c, device=torch.device("cpu"), eval_mode=True)
     pr = {k: v.detach().float() for k, v in m.properties.items()}
     pr["__thr"] = float(getattr(r, "surf_thick_ratio", 0.0) or 0.0)   # ★ 11-29 固定厚度（renderer 設定；換塊時轉成逐顆 property）
+    pr["__al"] = (bool(getattr(r, "alpha_max_999", False)), bool(getattr(r, "alpha_max_one", False)))   # ★ 11-29 alpha 上限（候選訓練時的 renderer 設定）
     del m
     return pr, ck
 
@@ -111,7 +112,7 @@ else:
         if c is None:
             continue
         pr, ck = act_props(c)
-        pr.pop("__thr", None)
+        pr.pop("__thr", None); pr.pop("__al", None)
         if part_pt is None:
             part_pt = part_of(ck, root); first = c
         m = inbox(pr["means"], part_pt, ck["datamodule_hyper_parameters"]["parser"].block_id)
@@ -133,11 +134,18 @@ if a.swap_block is not None:
         variants.append((f"{a.name}_swap{a.swap_block}_{os.path.basename(r.rstrip('/'))}", c))
 
 
+_A0 = (bool(getattr(renderer, "alpha_max_999", False)), bool(getattr(renderer, "alpha_max_one", False)))
+
+
 def build(src):
     if src is None:
+        renderer.alpha_max_999, renderer.alpha_max_one = _A0
         return base
     pr, ck = act_props(src)
     thr = pr.pop("__thr", 0.0)
+    renderer.alpha_max_999, renderer.alpha_max_one = pr.pop("__al", (False, False))   # ★ 11-29 換進來的塊照它訓練時的 alpha 上限渲染（整張畫面同一個上限）
+    if renderer.alpha_max_999 or renderer.alpha_max_one:
+        print(f"  [alpha 上限] {'1' if renderer.alpha_max_one else '0.999'}", flush=True)
     m = inbox(pr["means"], part_of(ck, "."), a.swap_block)
     out = {k: torch.cat([base[k][keep], pr[k][m].float()]) for k in base}
     if thr > 0 or "thick" in model._names:   # ★ 11-29 固定厚度：只有換進來的塊有厚度（基準顆粒 0＝原寫法）
