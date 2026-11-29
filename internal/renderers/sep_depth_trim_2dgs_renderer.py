@@ -100,6 +100,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             trim_hidden: bool = False,
             alpha_max_999: bool = False,
             alpha_max_one: bool = False,
+            opacity_gain: float = 1.0,
             t_sat_1e3: bool = False,
             t_sat_1e5: bool = False,
             trim_hidden_window: int = 0,
@@ -280,6 +281,14 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   「飽和的那一顆混合完才停」（原本那一顆不混合就停 => α≈1 的面元整顆被丟掉）。backward 的 T／(1−α) 反推只會碰到最後貢獻者，1−α >= 1e-6 可準確反推。
         #   需要光柵器 ALPHA_ONE_SUPPORTED（11-29 之後的版本）；開了它就不看 alpha_max_999。
         self.alpha_max_one = alpha_max_one
+        # ★ 2026-11-29 opacity_gain（使用者「面元飽和直接排兩塊」）：交給光柵器的不透明度乘 κ => α＝min(上限, κ·o·G)，
+        #   G >= 1/(κo) 的核心整片頂到上限（配 alpha_max_one＝實心），只剩邊緣衰減；支撐盒也跟著 κ·o 變大（o·G >= 1/255 的範圍）。
+        #   同時開光柵器的 sat_grad：頂到上限的配對不回傳 G／opacity 梯度（原本照沒截斷算）。模型參數（sigmoid 不透明度、熵、MCMC）不變。1.0＝原行為。
+        self.opacity_gain = float(opacity_gain)
+        if self.opacity_gain != 1.0:
+            import diff_trim_surfel_rasterization as _R
+            if not getattr(_R, "SAT_GRAD_SUPPORTED", False):
+                raise RuntimeError("opacity_gain 需要 11-29 之後的光柵器（SAT_GRAD_SUPPORTED）—— 沒重編或沒用另編的版本")
         if alpha_max_one:
             import diff_trim_surfel_rasterization as _R
             if not getattr(_R, "ALPHA_ONE_SUPPORTED", False):
@@ -592,6 +601,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             **({"record_reduce": True} if (record_transmittance and getattr(self, "record_reduce", False)) else {}),
             **({"alpha_999": True} if (getattr(self, "alpha_max_999", False) and not getattr(self, "alpha_max_one", False)) else {}),
             **({"alpha_one": True} if getattr(self, "alpha_max_one", False) else {}),
+            **({"sat_grad": True} if getattr(self, "opacity_gain", 1.0) != 1.0 else {}),
             **({"t_sat_1e3": True} if getattr(self, "t_sat_1e3", False) else {}),
             **({"t_sat_1e5": True} if getattr(self, "t_sat_1e5", False) else {}),
             # ★ 2026-11-07 record_T：record pass 回傳逐顆「每覆蓋像素平均 T」（到達該顆時的穿透率）而不是平均 T*alpha（逐顆可見度）
@@ -627,6 +637,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
         means3D = pc.get_xyz
         means2D = screenspace_points
         opacity = pc.get_opacity
+        if getattr(self, "opacity_gain", 1.0) != 1.0:   # ★ 11-29 面元核心飽和
+            opacity = opacity * self.opacity_gain
 
         # If precomputed 3d covariance is provided, use it. If not, then it will be computed from
         # scaling / rotation by the rasterizer.

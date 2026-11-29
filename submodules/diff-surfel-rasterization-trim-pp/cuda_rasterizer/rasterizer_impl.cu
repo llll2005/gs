@@ -634,6 +634,7 @@ void CudaRasterizer::Rasterizer::backward(
 	const float* color_ptr = (colors_precomp != nullptr) ? colors_precomp : geomState.rgb;
 	const float* depth_ptr = geomState.depths;
 	const float* transMat_ptr = (transMat_precomp != nullptr) ? transMat_precomp : geomState.transMat;
+	BACKWARD::setSatGrad((geom_grad & 16384) != 0);   // ★ 11-29 bit 16384 = 截斷的配對不回傳 G／opacity 梯度（面元核心飽和）
 	BACKWARD::setAlphaMax((geom_grad & 8192) ? 0.999999f : ((geom_grad & 128) ? 0.999f : 0.99f));   // ★ 11-29 bit 8192 = 上限 1（1−1e-6，與 forward 相同）
 	//   // ★ 2026-11-07 bit 128 = alpha 上限 0.999（與 forward 相同）
 	// ★ 2026-11-16 backward 旗標 bit 256＝逐 warp 精確支撐盒跳過（opt 與 GEOM 兩條路徑）、bit 512＝逐 warp 配對位元（需 bit 16；同時把近平面判準改成跟 forward 一樣）

@@ -104,9 +104,9 @@ def main():
             print(f"[基準] 第 {B} 塊盒內 {int(mmask.sum()):,} 顆（換掉這批）")
         cm, crend, _ = GaussianModelLoader.initialize_model_and_renderer_from_checkpoint_file(c, device=ldev, eval_mode=True)
         # ★ 11-29 alpha 上限是候選訓練時的 renderer 設定（a999／a1）：渲染這個變體時用它自己的上限（原本一律用合併模型的 0.99 => 訓練／評測不一致）
-        valpha[nm] = (bool(getattr(crend, "alpha_max_999", False)), bool(getattr(crend, "alpha_max_one", False)))
-        if any(valpha[nm]):
-            print(f"[{nm}] alpha 上限：{'1' if valpha[nm][1] else '0.999'}（渲染這個變體時照它訓練的設定）", flush=True)
+        valpha[nm] = (bool(getattr(crend, "alpha_max_999", False)), bool(getattr(crend, "alpha_max_one", False)), float(getattr(crend, "opacity_gain", 1.0)))
+        if valpha[nm][0] or valpha[nm][1] or valpha[nm][2] != 1.0:
+            print(f"[{nm}] alpha 上限：{'1' if valpha[nm][1] else ('0.999' if valpha[nm][0] else '0.99')}、不透明度倍數 {valpha[nm][2]:g}（渲染這個變體時照它訓練的設定）", flush=True)
         cp = {k: v for k, v in cm.properties.items()}
         # SH 階數較低的候選（best0sh2／1／0）：shs_rest 補 0 到基準的長度 —— 高階係數為 0 與低階渲染完全等價（10-11）
         # ⚠ 2026-10-17：eval_mode=True 載入時 SH 合併成單一 `shs`（DC 在第 0 個）=> 原本只看 `shs_rest` 的補 0 從沒生效、SH 換塊三次失敗
@@ -190,9 +190,9 @@ def main():
             region[i] = (o["rend_alpha"].reshape(o["render"].shape[1:]) > 0.5).cpu()
         frac = np.mean([float(region[i].float().mean()) for i in need])
         print(f"[區域] 第 {B} 塊負責的像素佔畫面平均 {100 * frac:.1f}%", flush=True)
-        _a0 = (bool(getattr(renderer, "alpha_max_999", False)), bool(getattr(renderer, "alpha_max_one", False)))
+        _a0 = (bool(getattr(renderer, "alpha_max_999", False)), bool(getattr(renderer, "alpha_max_one", False)), float(getattr(renderer, "opacity_gain", 1.0)))
         for vn, cin in variants:
-            renderer.alpha_max_999, renderer.alpha_max_one = valpha.get(vn, _a0)   # ★ 11-29 每個變體用自己訓練時的 alpha 上限
+            renderer.alpha_max_999, renderer.alpha_max_one, renderer.opacity_gain = valpha.get(vn, _a0)   # ★ 11-29 每個變體用自己訓練時的 alpha 上限／不透明度倍數
             props = {k: (base[k] if cin is None else torch.cat([base[k][~mmask], cin[k]], 0)).to(dev) for k in base}
             model.properties = props
             per = {}

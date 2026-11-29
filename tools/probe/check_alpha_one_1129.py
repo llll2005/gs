@@ -147,6 +147,36 @@ for lean in (True, False):
     gb = model.gaussians[dkey].grad[1].abs().max().item(); gf = model.gaussians[dkey].grad[0].abs().max().item()
     print(f"  {'lean' if lean else '完整'}：梯度全部有限 {'✅' if fin else '⛔'}｜中心像素對前面 DC 的梯度 {gf:.3e}、對後面 DC {gb:.3e}（後面被擋住，應該 ≈ 1e-6 x 前面）", flush=True)
 
+print("===== (A4) 面元核心飽和（opacity_gain 2、上限 1）：有限差分 vs autograd（loss 放在前面那顆的飽和核心＝截斷區）=====", flush=True)
+two_surfels(False)
+set_mode("1")
+for gain in (2.0,):
+    renderer.opacity_gain = gain
+    with torch.no_grad():
+        o0 = renderer(cam, model, bg_color=bg)
+        Wa = torch.randn_like(o0["render"]) * (o0["rend_alpha"] > 0.9999).float()
+    for lean in (True, False):
+        kw = {"_lean": True} if lean else {}
+        for p_ in model.gaussians.values():
+            p_.grad = None
+        ((renderer(cam, model, bg_color=bg, **kw)["render"] * Wa).sum()).backward()
+        out = []
+        for key, idx, eps in (("means", 0, 1e-4), ("scales", 0, 1e-3), ("rotations", 0, 1e-3), (dkey, 0, 1e-3)):
+            g = model.gaussians[key].grad[idx].detach().clone().reshape(-1)
+            num_l, an_l = [], []
+            for _ in range(4):
+                v = torch.randn(g.shape[0], device=dev); v /= v.norm()
+                p0 = model.gaussians[key].data[idx].clone(); vals = []
+                for sg in (1, -1):
+                    model.gaussians[key].data[idx] = p0 + sg * eps * v.reshape(p0.shape)
+                    with torch.no_grad():
+                        vals.append(float((renderer(cam, model, bg_color=bg, **kw)["render"] * Wa).double().sum()))
+                model.gaussians[key].data[idx] = p0
+                num_l.append((vals[0] - vals[1]) / (2 * eps)); an_l.append(float((g * v).sum()))
+            out.append(f"{key} 數值 {np.median(np.abs(num_l)):.2e}／autograd {np.median(np.abs(an_l)):.2e}")
+        print(f"  倍數 {gain:g} {'lean' if lean else '完整'}（截斷區像素 {int((o0['rend_alpha'] > 0.9999).sum())}）：" + "｜".join(out), flush=True)
+renderer.opacity_gain = 1.0
+
 print("===== (B) 真模型、opacity 全設 1 =====", flush=True)
 with torch.no_grad():
     km = torch.rand(keep_props["means"].shape[0], device=dev) < a.keep

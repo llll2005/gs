@@ -310,7 +310,9 @@ class _RasterizeGaussians(torch.autograd.Function):
                 # ★ 2026-11-21 晚 bit12 = 反單應的齊次性（#9）：不歸約 Σ g.z，每顆換算時由 Euler 定理補回（需 inv_homog）
                 | (4096 if (getattr(raster_settings, "aih_homog", False) and getattr(raster_settings, "inv_homog", False)) else 0)
                 # ★ 2026-11-29 bit13 = alpha 上限 1（必須與 forward 的 lean bit 262144 一致）
-                | (8192 if getattr(raster_settings, "alpha_one", False) else 0),
+                | (8192 if getattr(raster_settings, "alpha_one", False) else 0)
+                # ★ 2026-11-29 bit14 = 截斷的配對不回傳 G／opacity 梯度（面元核心飽和 opacity_gain > 1 時開）
+                | (16384 if getattr(raster_settings, "sat_grad", False) else 0),
                 sh_rest, a_m_dc, a_v_dc, a_m_rest, a_v_rest, a_acc, a_hp)
 
         _cap = _depth_cap_of(raster_settings) if geom_grad else None    # ★ 11-11 逐貢獻深度上限：backward 期間再把上限圖交給光柵器
@@ -409,6 +411,7 @@ class GaussianRasterizationSettings(NamedTuple):
     train_record : bool = False   # ★ 2026-10-16 lean 訓練 forward 順便累加逐顆 Σ T·α 與覆蓋數（取代 trim 的全相機 record pass）
     lean_dist : bool = False      # ★ 2026-10-19 dist 版 lean：lean forward 多算 distortion、backward 加它的梯度（需 lean_render）
     absgrad : bool = True   # ★ 2026-10-09：False => backward 不做 absgrad 的 atomicAdd（只有 dL_dmean2D.z 變 0）
+    sat_grad : bool = False  # ★ 2026-11-29 截斷（α 頂到上限）的配對不回傳 G／opacity 梯度
     alpha_one : bool = False  # ★ 2026-11-29 alpha 上限 1（1−1e-6）＋飽和的那一顆混合完才停（使用者「要 1 不是 0.999」）
     alpha_999 : bool = False  # ★ 2026-11-07 alpha 上限 0.999（原 0.99）：一層不透明面元後的顆粒不再被混合
     t_sat_1e3 : bool = False  # ★ 2026-11-08 飽和門檻 1e-3（原 1e-4）：像素早一點停
@@ -546,6 +549,7 @@ SURF_THICK_SUPPORTED = True
 # ★ 2026-11-29 移除影響 R 的累加器（removal_acc）
 REMOVAL_ACC_SUPPORTED = True
 ALPHA_ONE_SUPPORTED = True
+SAT_GRAD_SUPPORTED = True
 # ★ 2026-10-24 呼叫端（renderer）用它判斷這份光柵器支不支援 SH 分開存放／SH Adam 融進 backward（沒重編 => 屬性不存在 => 當場報錯）
 SH_SPLIT_SUPPORTED = True
 _EMPTY_DEV = {}

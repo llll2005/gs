@@ -16,6 +16,10 @@
 
 // ★ 2026-11-07 alpha 上限，必須與 forward 相同（見 forward.cu g_alpha_max）；旗標 bit 128（rasterizer_impl.cu 每次 backward 前設定）
 __device__ float g_alpha_max_b = 0.99f;
+// ★ 2026-11-29 面元核心飽和（使用者「面元飽和直接排兩塊」；renderer opacity_gain > 1，backward 旗標 bit14）：
+//   α＝min(上限, o·G)，被上限截斷的配對 dα/dG＝dα/do＝0；原本 backward 一律照沒截斷算（straight-through），
+//   o·κ 讓核心大片截斷時這個誤差會變大 => 開關打開時截斷的配對不回傳 G／opacity 的梯度（顏色、深度照舊）。關閉＝原行為。
+__device__ bool g_sat_grad_b = false;
 __device__ int g_skipf_b = 0;
 // ★ 2026-11-21 反單應交點：BACKWARD::render 真的走了 renderCUDA_opt（非 DST）且用了 aih 時記下指標，
 //   BACKWARD::preprocess 開頭據此把 dL_dtransMat 的 9 格（Σ dx·g、Σ dy·g、Σ g）換算回 dL/dT，用完清掉。
@@ -695,7 +699,8 @@ renderCUDA(
 
 
 			// Helpful reusable temporary variables
-			const float dL_dG = nor_o.w * dL_dalpha;
+			const float satg = (g_sat_grad_b && nor_o.w * G > g_alpha_max_b) ? 0.f : 1.f;   // ★ 11-29 截斷的配對不回傳 G／opacity 梯度
+			const float dL_dG = nor_o.w * dL_dalpha * satg;
 #if RENDER_AXUTILITY
 			if (GEOM) dL_dz += alpha * T * dL_ddepth; 
 			if (GEOM && cap_v > 0.f && !cap_front_only) dL_dz += alpha * T * dL_dcap * icap;   // ★ 11-11 dB/dz_i = T·α·icap（超出上限時）
@@ -772,7 +777,7 @@ renderCUDA(
 			}
 
 			// Update gradients w.r.t. opacity of the Gaussian
-			atomicAdd(&(dL_dopacity[global_id]), G * dL_dalpha);
+			atomicAdd(&(dL_dopacity[global_id]), G * dL_dalpha * satg);
 		}
 	}
 }
@@ -1066,7 +1071,8 @@ renderCUDA_opt(
 						dL_dalpha *= T;
 						last_alpha = alpha;
 						dL_dalpha += (-T_final / (1.f - alpha)) * bg_dot_dpixel;
-						const float dL_dG = nor_o.w * dL_dalpha;
+						const float satg = (g_sat_grad_b && nor_o.w * G > g_alpha_max_b) ? 0.f : 1.f;   // ★ 11-29 截斷的配對不回傳 G／opacity 梯度
+						const float dL_dG = nor_o.w * dL_dalpha * satg;
 						if (rho3d <= rho2d) {
 							float2 dL_ds = DST ? float2{ dL_dG * -G * s.x + dL_dz * Tw.x, dL_dG * -G * s.y + dL_dz * Tw.y }
 							                   : float2{ dL_dG * -G * s.x, dL_dG * -G * s.y };
@@ -1105,7 +1111,7 @@ renderCUDA_opt(
 							g[13] = dL_dG * (-G * FILTER_INV_SQ_C * d.y);
 							if (DST) g[11] = dL_dz;   // 次像素分支：深度梯度進 transMat[8]（同 GEOM 路徑）
 						}
-						g[15] = G * dL_dalpha;
+						g[15] = G * dL_dalpha * satg;
 					}
 				}
 			}
@@ -1686,6 +1692,13 @@ void BACKWARD::setSkipFlags(int f)
 {
 	static int cur = -1;
 	if (f != cur) { cudaMemcpyToSymbol(g_skipf_b, &f, sizeof(int)); cur = f; }
+}
+
+void BACKWARD::setSatGrad(bool on)
+{
+	static int cur = -1;
+	const int v = on ? 1 : 0;
+	if (v != cur) { const bool b = on; cudaMemcpyToSymbol(g_sat_grad_b, &b, sizeof(bool)); cur = v; }
 }
 
 void BACKWARD::setAlphaMax(float a)
