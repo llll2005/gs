@@ -131,8 +131,10 @@ RasterizeGaussiansCUDA(
 		TORCH_CHECK(sh.dim() == 3 && sh.size(1) == 1 && sh_rest.dim() == 3 && sh_rest.size(0) == P && sh.size(0) == P,
 		            "SH 分開存放：sh 必須是 (P,1,3)、sh_rest 必須是 (P,M-1,3)");
 		TORCH_CHECK(sh.is_contiguous() && sh_rest.is_contiguous(), "SH 分開存放：sh／sh_rest 必須 contiguous");
+		TORCH_CHECK(sh_rest.size(2) == 3 || sh_rest.size(2) == 1, "sh_rest 最後一維必須是 3（每色版）或 1（白色秩 1，只限基底模式）");
 		M = 1 + sh_rest.size(1);
 	  }
+	  CudaRasterizer::Rasterizer::setShWhite(split && sh_rest.size(2) == 1);   // ★ 11-29 白色秩 1
 	  // ★ 2026-11-05 不計分像素遮罩：uint8、連續、H*W 個（1＝略過）
 	  const bool skip = pix_skip.numel() > 0;
 	  if (skip) {
@@ -245,8 +247,10 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Te
 	TORCH_CHECK(sh.dim() == 3 && sh.size(1) == 1 && sh_rest.dim() == 3 && sh_rest.size(0) == P && sh.size(0) == P,
 	            "SH 分開存放：sh 必須是 (P,1,3)、sh_rest 必須是 (P,M-1,3)");
 	TORCH_CHECK(sh.is_contiguous() && sh_rest.is_contiguous(), "SH 分開存放：sh／sh_rest 必須 contiguous（就地更新要寫回參數本身）");
+	TORCH_CHECK(sh_rest.size(2) == 3 || sh_rest.size(2) == 1, "sh_rest 最後一維必須是 3（每色版）或 1（白色秩 1，只限基底模式）");
 	M = 1 + sh_rest.size(1);
   }
+  CudaRasterizer::Rasterizer::setShWhite(split && sh_rest.size(2) == 1);   // ★ 11-29 白色秩 1
   if (fuse_adam) {
 	TORCH_CHECK(adam_hp.numel() == 11 && adam_hp.scalar_type() == at::kFloat && !adam_hp.is_cuda(),
 	            "SH Adam：adam_hp 必須是 CPU float32、11 個值（b1, 1-b1, b2, 1-b2, eps, ss_dc, bc2s_dc, ss_rest, bc2s_rest, apply_rest, 驗證）");
@@ -280,7 +284,7 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Te
   const bool want_sh_grad = !fuse_adam || adam_dbg;
   torch::Tensor dL_dsh = !want_sh_grad ? torch::empty({0}, means3D.options())
                        : torch::zeros({P, split ? 1 : M, 3}, means3D.options());
-  torch::Tensor dL_dsh_rest = (split && want_sh_grad) ? torch::zeros({P, M - 1, 3}, means3D.options())
+  torch::Tensor dL_dsh_rest = (split && want_sh_grad) ? torch::zeros({P, M - 1, sh_rest.size(2)}, means3D.options())
                                                       : torch::empty({0}, means3D.options());
   torch::Tensor dL_dscales = torch::zeros({P, 2}, means3D.options());
   torch::Tensor dL_drotations = torch::zeros({P, 4}, means3D.options());

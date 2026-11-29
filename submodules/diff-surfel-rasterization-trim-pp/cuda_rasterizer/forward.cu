@@ -166,6 +166,10 @@ __device__ glm::vec3 computeColorFromSHSplit(int idx, int deg, int max_coeffs, c
 __constant__ float c_shU_f[225];
 __constant__ int c_shK_f;
 static int s_shK_f = 0;
+// ★ 2026-11-29 白色秩 1（使用者「sh白 可以改光柵器」）：shs_rest 存 [P, K, 1]（每顆 K 個係數、三個色版共用＝無彩），
+//   展開時 a_j 廣播成 (a_j, a_j, a_j)；backward 把三個色版的梯度加總成一個。只在基底模式用；0＝原本每色版各 K 個。
+__constant__ int c_shW_f;
+void FORWARD::setShWhite(bool w) { const int v = w ? 1 : 0; static int cur = -1; if (v != cur) { cudaMemcpyToSymbol(c_shW_f, &v, sizeof(int)); cur = v; } }
 void FORWARD::setShBasis(const float* U, int K)
 {
 	if (K > 0) cudaMemcpyToSymbol(c_shU_f, U, sizeof(float) * 225);
@@ -176,9 +180,14 @@ __device__ glm::vec3 computeColorFromSHBasis(int idx, int deg, const glm::vec3* 
 	const float* shs_dc, const float* shs_rest, bool* clamped)
 {
 	const int K = c_shK_f;
-	const glm::vec3* aa = ((const glm::vec3*)shs_rest) + idx * K;
 	glm::vec3 av[15];
-	for (int j = 0; j < K; j++) av[j] = aa[j];
+	if (c_shW_f) {   // ★ 11-29 白色秩 1：每顆 K 個係數、三個色版共用
+		const float* aw = shs_rest + idx * K;
+		for (int j = 0; j < K; j++) av[j] = glm::vec3(aw[j]);
+	} else {
+		const glm::vec3* aa = ((const glm::vec3*)shs_rest) + idx * K;
+		for (int j = 0; j < K; j++) av[j] = aa[j];
+	}
 	glm::vec3 rr[15];
 	for (int l = 0; l < 15; l++) {
 		glm::vec3 acc(0.f);

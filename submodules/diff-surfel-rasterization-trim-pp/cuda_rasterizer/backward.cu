@@ -335,6 +335,8 @@ __device__ void computeColorFromSHSplitBwd(int idx, int deg, int max_coeffs, con
 __constant__ float c_shU_b[225];
 __constant__ int c_shK_b;
 static int s_shK_b = 0;
+__constant__ int c_shW_b;   // ★ 11-29 白色秩 1（見 forward.cu c_shW_f）
+void BACKWARD::setShWhite(bool w) { const int v = w ? 1 : 0; static int cur = -1; if (v != cur) { cudaMemcpyToSymbol(c_shW_b, &v, sizeof(int)); cur = v; } }
 void BACKWARD::setShBasis(const float* U, int K)
 {
 	if (K > 0) cudaMemcpyToSymbol(c_shU_b, U, sizeof(float) * 225);
@@ -344,9 +346,14 @@ void BACKWARD::setShBasis(const float* U, int K)
 __device__ __forceinline__ void shBasisExpand(const float* shs_rest, int idx, glm::vec3* rr)
 {
 	const int K = c_shK_b;
-	const glm::vec3* aa = ((const glm::vec3*)shs_rest) + idx * K;
 	glm::vec3 av[15];
-	for (int j = 0; j < K; j++) av[j] = aa[j];
+	if (c_shW_b) {   // ★ 11-29 白色秩 1
+		const float* aw = shs_rest + idx * K;
+		for (int j = 0; j < K; j++) av[j] = glm::vec3(aw[j]);
+	} else {
+		const glm::vec3* aa = ((const glm::vec3*)shs_rest) + idx * K;
+		for (int j = 0; j < K; j++) av[j] = aa[j];
+	}
 	for (int l = 0; l < 15; l++) {
 		glm::vec3 acc(0.f);
 		for (int j = 0; j < K; j++) acc += c_shU_b[l * 15 + j] * av[j];
@@ -1351,6 +1358,10 @@ __global__ void preprocessCUDA(
 		glm::vec3 ga[15];
 		shBasisReduce(g, ga);
 		const int K = c_shK_b;
+		if (c_shW_b) {   // ★ 11-29 白色秩 1：三個色版的梯度加總成一個
+			for (int j = 0; j < K; j++)
+				dL_dshs_rest[idx * K + j] = ga[j].x + ga[j].y + ga[j].z;
+		} else
 		for (int j = 0; j < K; j++)
 			((glm::vec3*)dL_dshs_rest)[idx * K + j] = ga[j];
 	} else {
@@ -1402,7 +1413,8 @@ __global__ void __launch_bounds__(SHA_T) preprocessShAdamCUDA(
 	const int t = threadIdx.x;
 	const int base = blockIdx.x * SHA_T;
 	const int idx = base + t;
-	const int G = 3 * M;
+	const bool W = BASIS && c_shW_b;           // ★ 11-29 白色秩 1：rest 每顆 K 個（不是 3K 個）
+	const int G = W ? 3 + (M - 1) : 3 * M;
 	glm::vec3 g[16];
 	for (int k = 0; k < 16; k++) g[k] = glm::vec3(0.f);
 	if (idx < P && radii[idx] > 0) {
@@ -1431,10 +1443,17 @@ __global__ void __launch_bounds__(SHA_T) preprocessShAdamCUDA(
 		computeColorFromSHSplitBwd(idx, D, M, (glm::vec3*)means3D, *campos, shs_dc, shs_rest, clamped,
 			(const glm::vec3*)dL_dcolors, dL_dmean3Ds, g);
 	}
-	for (int k = 0; k < M; k++) {
-		s_g[t * G + 3 * k + 0] = g[k].x;
-		s_g[t * G + 3 * k + 1] = g[k].y;
-		s_g[t * G + 3 * k + 2] = g[k].z;
+	s_g[t * G + 0] = g[0].x;
+	s_g[t * G + 1] = g[0].y;
+	s_g[t * G + 2] = g[0].z;
+	for (int k = 1; k < M; k++) {
+		if (W) {
+			s_g[t * G + 3 + (k - 1)] = g[k].x + g[k].y + g[k].z;
+		} else {
+			s_g[t * G + 3 * k + 0] = g[k].x;
+			s_g[t * G + 3 * k + 1] = g[k].y;
+			s_g[t * G + 3 * k + 2] = g[k].z;
+		}
 	}
 	__syncthreads();
 	const int n = min(SHA_T, P - base);

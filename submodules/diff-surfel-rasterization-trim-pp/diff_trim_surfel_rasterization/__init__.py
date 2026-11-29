@@ -550,6 +550,7 @@ SURF_THICK_SUPPORTED = True
 REMOVAL_ACC_SUPPORTED = True
 ALPHA_ONE_SUPPORTED = True
 SAT_GRAD_SUPPORTED = True
+SH_WHITE_SUPPORTED = True   # ★ 11-29 白色秩 1：基底模式 shs_rest 可以是 [N, K, 1]
 # ★ 2026-10-24 呼叫端（renderer）用它判斷這份光柵器支不支援 SH 分開存放／SH Adam 融進 backward（沒重編 => 屬性不存在 => 當場報錯）
 SH_SPLIT_SUPPORTED = True
 _EMPTY_DEV = {}

@@ -11,6 +11,8 @@ def _get_shs_lowdim(self_):
     """★ 2026-11-26 低維 SH（CITYGS_SH_KEEP_LOWDIM=1）：需要完整 16 個係數時現場展開（渲染器不走這裡，光柵器自己展開）。"""
     rest = self_.gaussians["shs_rest"]
     r = torch.einsum("lj,njc->nlc", self_._sh_U.to(rest.device, rest.dtype), rest)
+    if r.shape[-1] == 1:   # ★ 11-29 白色秩 1
+        r = r.expand(-1, -1, 3)
     return torch.cat((self_.gaussians["shs_dc"], r), dim=1)
 
 
@@ -123,7 +125,7 @@ class GaussianModelLoader:
                 _keep_lowdim = (os.environ.get("CITYGS_SH_KEEP_LOWDIM", "0") == "1" and _U.shape[1] < 15
                                 and "outside_pool" not in checkpoint)
                 if not _keep_lowdim:
-                    model_state_dict["gaussians.shs_rest"] = torch.einsum("lj,njc->nlc", _U, model_state_dict["gaussians.shs_rest"]).contiguous()
+                    model_state_dict["gaussians.shs_rest"] = torch.einsum("lj,njc->nlc", _U, model_state_dict["gaussians.shs_rest"]).expand(-1, -1, 3).contiguous()   # ★ 11-29 白色秩 1 [N,K,1] 也展開成三色版
         model.setup_from_number(model_state_dict["gaussians.means"].shape[0])
         if _keep_lowdim:
             model.gaussians["shs_rest"] = torch.nn.Parameter(torch.zeros(tuple(model_state_dict["gaussians.shs_rest"].shape)))

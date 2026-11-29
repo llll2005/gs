@@ -1782,6 +1782,8 @@ class GaussianSplatting(LightningModule):
                 _props = dict(self.gaussian_model.properties)
                 if getattr(self.gaussian_model, "_sh_U", None) is not None:       # ★ 40 §1.6 還原 15 維
                     _props["shs_rest"] = torch.einsum("lj,njc->nlc", self.gaussian_model._sh_U, _props["shs_rest"])
+                    if _props["shs_rest"].shape[-1] == 1:   # ★ 11-29 白色秩 1
+                        _props["shs_rest"] = _props["shs_rest"].expand(-1, -1, 3).contiguous()
                 GaussianPlyUtils.load_from_model_properties(_props, sh_degree=self.gaussian_model.max_sh_degree).to_ply_format().save_to_ply(output_path + ".tmp")
                 os.rename(output_path + ".tmp", output_path)
 

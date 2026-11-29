@@ -296,6 +296,11 @@ void CudaRasterizer::Rasterizer::setShBasis(const float* U, int K)
 	FORWARD::setShBasis(U, K);
 	BACKWARD::setShBasis(U, K);
 }
+void CudaRasterizer::Rasterizer::setShWhite(bool w)   // ★ 11-29 白色秩 1（rasterize_points 依 shs_rest 最後一維＝1 自動設）
+{
+	FORWARD::setShWhite(w);
+	BACKWARD::setShWhite(w);
+}
 
 // ★ 2026-11-11 逐像素深度上限圖：forward／backward 兩個翻譯單元各有一份裝置端全域，一起設
 void CudaRasterizer::Rasterizer::setDepthCap(const float* cap_inv, int n)

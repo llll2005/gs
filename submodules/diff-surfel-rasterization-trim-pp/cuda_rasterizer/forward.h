@@ -64,7 +64,8 @@ namespace FORWARD
 	void setSkipFlags(int f);   // ★ 2026-11-16 A-1／A-3：1＝A-1 forward（逐 warp 精確支撐盒跳過）、4＝A-3（pair_used 存 8 個 warp 的遮罩）
 	// ★ 2026-11-11 逐像素深度上限圖（裝置端指標＋像素數；nullptr／0＝清掉）
 	void setDepthCap(const float* cap_inv, int n);
-	void setShBasis(const float* U, int K);   // ★ 2026-11-21 晚 SH 可觀測子空間基底（U 225 個 float、列距 15；K＝0 關）
+	void setShBasis(const float* U, int K);
+	void setShWhite(bool w);   // ★ 11-29 白色秩 1：shs_rest [P,K,1]、三色版共用   // ★ 2026-11-21 晚 SH 可觀測子空間基底（U 225 個 float、列距 15；K＝0 關）
 	void setDepthCapAcc(float* bh, float* tot);
 	void setSurfThick(const float* thk, float* ext);   // ★ 2026-11-29 固定厚度（float4 x P、ext float2 x P；nullptr＝關）
 	void setSurfTex(const float* tex);   // ★ 2026-11-28 面內亮度漸變（float2 x P；nullptr＝關）   // ★ 2026-11-11 逐顆落在上限後面的 T·α

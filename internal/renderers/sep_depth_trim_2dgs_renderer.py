@@ -1393,6 +1393,11 @@ class SepDepthTrim2DGSRenderer(Renderer):
         w = (m0r / m00).to(dev)                                            # [15]
         dc, rest = pc.gaussians["shs_dc"].data.double(), pc.gaussians["shs_rest"].data.double()
         a = torch.einsum("lj,nlc->njc", U, rest)
+        _white = bool(getattr(self, "sh_white_rank1", False))
+        if _white:   # ★ 11-29 白色秩 1（使用者「sh白 可以改光柵器」）：每顆只存 K 個係數、三個色版共用 => [N,K,1]
+            if not getattr(_R, "SH_WHITE_SUPPORTED", False):
+                raise RuntimeError("sh_white_rank1＋sh_basis_k 需要 11-29 之後的光柵器（SH_WHITE_SUPPORTED）")
+            a = a.mean(-1, keepdim=True)
         dres = rest - torch.einsum("lj,njc->nlc", U, a)
         dc_new = dc + torch.einsum("l,nlc->nc", w, dres)[:, None, :]       # 帶內最小平方補償（起點 rest＝0 時不變）
         new = DCU.replace_tensors_to_properties({"shs_dc": dc_new.float().contiguous(), "shs_rest": a.float().contiguous()},
@@ -1404,10 +1409,12 @@ class SepDepthTrim2DGSRenderer(Renderer):
 
         def _get_shs_basis(self_):
             r = torch.einsum("lj,njc->nlc", self_._sh_U, self_.gaussians["shs_rest"])
+            if r.shape[-1] == 1:   # ★ 11-29 白色秩 1
+                r = r.expand(-1, -1, 3)
             return torch.cat((self_.gaussians["shs_dc"], r), dim=1)
         pc.get_shs = types.MethodType(_get_shs_basis, pc)                 # 非分開路徑（不該走到，保險）也拿到正確的 16 個係數
         print(f"[sh-basis] ✅ 高階 SH 改成 {K} 維基底係數：shs_rest {tuple(rest.shape)} -> {tuple(a.shape)}；"
-              f"每顆參數 {3 + 45} -> {3 + 3 * K} 個 SH float（Adam 兩份與梯度同比例）", flush=True)
+              f"每顆參數 {3 + 45} -> {3 + a.shape[-1] * K} 個 SH float（Adam 兩份與梯度同比例）{'；白色秩 1（三個色版共用）' if _white else ''}", flush=True)
 
     @torch.no_grad()
     def _sh_mbar(self, module, tag="sh-proj"):

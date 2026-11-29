@@ -25,7 +25,8 @@ namespace BACKWARD
 	void setAlphaMax(float a);
 	void setSatGrad(bool on);   // ★ 11-29 截斷的配對不回傳 G／opacity 梯度
 	void setSkipFlags(int f);   // ★ 2026-11-16 A-1／A-3：2＝A-1 backward、4＝A-3 backward（逐 warp 只走自己位元為 1 的配對）
-	void setShBasis(const float* U, int K);   // ★ 2026-11-21 晚 SH 可觀測子空間基底（forward.h 同名）
+	void setShBasis(const float* U, int K);
+	void setShWhite(bool w);   // ★ 11-29 白色秩 1   // ★ 2026-11-21 晚 SH 可觀測子空間基底（forward.h 同名）
 	// ★ 2026-11-11 逐像素深度上限圖（裝置端指標＋像素數；nullptr／0＝清掉）
 	void setDepthCap(const float* cap_inv, int n);
 	void setDepthCapGradMode(int mode);
