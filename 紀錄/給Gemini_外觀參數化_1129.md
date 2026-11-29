@@ -93,7 +93,7 @@
 | Relightable 3DGS 同上 | 未查 | 沒查前不引用 |
 | GSRF 用方位角 Fourier＋俯角 Legendre | ✅ NeurIPS 2025（Yang, Dong, Ji, Du, Srivastava），射頻資料、複數高斯 | 可引用為「方位角／俯角分開展開」的前例（不同領域、保留完整 Legendre） |
 | Beyond Spherical Harmonics（2026） | ✅ arXiv 2606.09794（Miazga, Condor, Didyk，2026-06）：換掉低階 SH，摘要稱記憶體最多少 5 倍 | 可引用為「取代 SH」的前例（⚠ 只讀摘要） |
-| （Gemini 沒提）LowRankSH | ⚠ TCSVT（Zhu, Li, Liao, Yu）：SHAC-PCA（事後對 SH 高階做 PCA）、SHAC-LST（訓練中顯式低秩分解）。低秩沿哪一維（係數或色版）沒確認——作者頁 PDF 404 | 「SH 低秩」最接近的前例，**必須引用**；「跨色版秩 1」有沒有撞車要讀原文 |
+| （Gemini 沒提）LowRankSH | ✅ IEEE TCSVT 2026（Zhu, Li, Liao, Yu；使用者下載原文，讀 p1–11）：Fig. 1 已觀察到同一個基底的 RGB 分量強正相關、同 m 係數相關；SHAC-PCA 把 45 維（RGB 一起）做 PCA，SHAC-LST 每色版 7 個＋可學共用轉換（RGB 一起預測） | **必須引用**；「RGB 相關」的觀察有前例，但它沒有限制成無彩秩 1、也沒量色調 => 白色秩 1 的硬限制仍未查到前例 |
 | （Claude 補）白色色調的物理依據 | 雙色反射模型（Shafer 1985）／中性界面反射（Lee、Breneman、Schulte 1990）：介電質表面的鏡面反射帶光源顏色，白光下無彩 | 可當「白色色調」的物理動機（經典文獻；這次沒重新打開原文） |
 
 - 另外搜到的鄰近做法（⚠ 搜尋摘要）：Spec-Gaussian（arXiv 2402.15870，各向異性球面高斯取代 SH）、SpecGaussian with Latent Features（2409.05868，漫反射與高光分兩個 CNN）、
