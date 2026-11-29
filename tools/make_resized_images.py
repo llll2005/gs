@@ -27,11 +27,34 @@ from internal.utils.colmap_fast import read_images_binary_light  # noqa: E402
 A = None
 
 
+def _rgb_cache_write(x_full, cdst):
+    """★ 11-30 960x540 快取（tools/prep_cache.py）併進同一趟解碼：cv2.imread(IMREAD_COLOR) 對 8 位元 PNG＝丟掉 alpha 的 BGR，
+    PIL 解出來的像素值相同 => 取 RGB 換成 BGR 再 cv2.resize(INTER_AREA)，與 make_rgb_cache.py 逐位元相同。"""
+    import cv2
+    if x_full.ndim == 2:
+        bgr = np.ascontiguousarray(np.repeat(x_full[:, :, None], 3, axis=2))
+    else:
+        bgr = np.ascontiguousarray(x_full[:, :, 2::-1]) if x_full.shape[2] >= 3 else None
+    r = cv2.resize(bgr, (A.cache_size[0], A.cache_size[1]), interpolation=cv2.INTER_AREA)
+    tmp = cdst + f".tmp{os.getpid()}.npy"
+    np.save(tmp, r)
+    os.replace(tmp, cdst)
+
+
 def _one(job):
     src, dst, w, h = job
+    cdst = os.path.join(A.dataset, "input_r960", os.path.basename(src) + ".npy") if A.rgb_cache else None
+    need_c = cdst is not None and not os.path.exists(cdst)
     if os.path.exists(dst):
+        if need_c:
+            x0 = np.array(Image.open(src), dtype=np.uint8)
+            _rgb_cache_write(x0, cdst)
         return "skip", 0
     im = Image.open(src)
+    if need_c:   # ★ 11-30 同一趟解碼順便寫 960x540 快取（使用者「可以做」）
+        x0 = np.array(im, dtype=np.uint8)
+        _rgb_cache_write(x0, cdst)
+        im = Image.fromarray(x0)
     if im.size != (w, h):
         im = im.resize((w, h), Image.LANCZOS)
     x = np.array(im, dtype=np.uint8)
@@ -56,7 +79,13 @@ def main():
     ap.add_argument("--out", default=None, help="預設 <image_dir>_r<factor>")
     ap.add_argument("--nproc", type=int, default=12)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--rgb_cache", action="store_true", help="★ 11-30 同一趟解碼順便寫 <dataset>/input_r960/<名>.npy（960x540 BGR，同 tools/make_rgb_cache.py）")
+    ap.add_argument("--cache_size", type=int, nargs=2, default=[960, 540])
     a = ap.parse_args()
+    global A
+    A = a
+    if a.rgb_cache:
+        os.makedirs(os.path.join(a.dataset, "input_r960"), exist_ok=True)
     sp = os.path.join(a.dataset, "sparse", "0")
     cams = read_cameras_binary(os.path.join(sp, "cameras.bin"))
     ims = read_images_binary_light(os.path.join(sp, "images.bin"))

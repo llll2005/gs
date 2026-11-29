@@ -37,7 +37,7 @@ stage () {   # stage <名稱> <指令...>
 s1 () {
   $PY utils/run_depth_anything_v2.py "$DST/input" --output "$DST/estimated_depths_new" &
   local p1=$!
-  { $PY tools/make_resized_images.py "$DST" --nproc 12 && $PY tools/make_rgb_cache.py "$DST" --nproc 12; } &   # ★ 11-29 縮好的 960x540 快取（平面深度、海面、起點共用）
+  $PY tools/make_resized_images.py "$DST" --nproc 12 --rgb_cache &   # ★ 11-29 縮好的 960x540 快取（平面深度、海面、起點共用）；★ 11-30 併進預縮影像同一趟解碼
   local p2=$!
   wait $p1 || return 1; wait $p2 || return 2
 }
