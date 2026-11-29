@@ -32,6 +32,7 @@ ap.add_argument("--parts", nargs="+", default=["C", "A"])
 a = ap.parse_args()
 dev = torch.device("cuda")
 torch.manual_seed(0)
+torch.set_grad_enabled(False)   # ★ 模型參數帶 requires_grad：不關的話 A2 逐批寫進 bA 會把每批的計算圖都留住（11-29 第一次跑 OOM）
 from internal.utils.sh_utils import eval_sh_basis16, C0
 
 
@@ -48,7 +49,7 @@ if "C" in a.parts:
     print("\n=== C：沒有限制 SH 的訓練結果，PCA（資料驅動、LowRankSH 式）vs 相機幾何的可觀測基底 ===", flush=True)
     print("  每顆（不透明度 > 0.5）每色版的高階係數當一個樣本；能量＝Σ 係數²（SH 基底正交 => 等於顏色函數在球面上的 L2 能量）", flush=True)
     runs = [("MatrixCity b1 SH 2 階", "outputs/lab/st1128_shd2/blocks/block_1/checkpoints/epoch=21-step=17000.ckpt", "configs/sh_basis_matrixcity_aerial_l2.npz", [3, 5]),
-            ("MatrixCity b4 SH 2 階", "outputs/lab/st1128_shd2/blocks/block_4/checkpoints/epoch=21-step=17000.ckpt", "configs/sh_basis_matrixcity_aerial_l2.npz", [3, 5]),
+            ("MatrixCity b4 SH 2 階", (sorted(__import__("glob").glob("outputs/lab/st1128_shd2/blocks/block_4/checkpoints/*.ckpt")) or ["(缺)"])[-1], "configs/sh_basis_matrixcity_aerial_l2.npz", [3, 5]),
             ("Mill-19 building SH 3 階", "outputs/lab/mill19_building_s1122/checkpoints/merged.ckpt", "data/mill19/building_ours/sh_basis_global.npz", [7, 9]),
             ("Mill-19 rubble SH 3 階", "outputs/lab/mill19_rubble_s1122/checkpoints/merged.ckpt", "data/mill19/rubble_ours/sh_basis_global.npz", [7, 9])]
     for lab, ck, npz, ks in runs:
@@ -102,11 +103,11 @@ model, renderer, _ = GaussianModelLoader.initialize_model_and_renderer_from_chec
 for f in ("absgrad_gate", "bwd_sat_skip", "bwd_reduce", "record_reduce", "tile_cull", "lean_train"):
     if hasattr(renderer, f):
         setattr(renderer, f, False)
-props = {k: v for k, v in model.properties.items()}
+props = {k: v.detach() for k, v in model.properties.items()}
 X = props["means"].float(); SH = props["shs"].float()                  # [N,16,3]（loader 已展開）
 assert SH.shape[1] == 16, SH.shape
 N = X.shape[0]
-nrm = build_rotation(props["rotations"].float())[:, :, 2]             # 面元法向＝旋轉第三欄
+nrm = build_rotation(props["rotations"].float())[:, :, 2].contiguous()             # 面元法向＝旋轉第三欄
 op = props["opacities"].float().view(-1)
 print(f"\n[模型] N={N:,}｜不透明度範圍 {float(op.min()):.3f}～{float(op.max()):.3f}｜基底 U {tuple(Ub.shape)}", flush=True)
 
@@ -246,6 +247,9 @@ del g, m, v, n2, F, phi, G_, M_, V_, N2_, F_, PHI_
 torch.cuda.empty_cache()
 
 # ---- A2：全部顆粒擬合，換掉後渲染 test
+del cand, samp, one
+torch.cuda.empty_cache()
+print(f"  （顯存已配置 {torch.cuda.memory_allocated() / 2**30:.1f} GiB）", flush=True)
 print(f"\n=== A2：全部 {N:,} 顆擬合（法向＋太陽 l={tuple(round(float(x), 2) for x in l_best)} α={al_best:g}；白色基底前 2 維），換掉後評 test ===", flush=True)
 bA = torch.zeros(N, 3, device=dev); bW = torch.zeros(N, 3, device=dev); RMS = torch.zeros(N, device=dev)
 nfit = 0
