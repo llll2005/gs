@@ -99,6 +99,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             behind_price_flat: float = 0.0,
             trim_hidden: bool = False,
             alpha_max_999: bool = False,
+            alpha_max_one: bool = False,
             t_sat_1e3: bool = False,
             t_sat_1e5: bool = False,
             trim_hidden_window: int = 0,
@@ -275,6 +276,14 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   0.99 時一層不透明面元後面的下一層剛好沒到飽和門檻 => 被混合、拿 1% 貢獻與梯度；0.999 => 不再被算到（C＝0）=> trim_hidden 抓得到。
         #   所有渲染（訓練、評估、record）都用同一個上限；設定存在 ckpt 裡，評估工具載入時自動沿用。
         self.alpha_max_999 = alpha_max_999
+        # ★ 2026-11-29 alpha_max_one（使用者「我要的是 1 不是 0.999，把會出問題的部分改掉」）：上限 1（光柵器用 1−1e-6，背景漏光 1e-6）＋
+        #   「飽和的那一顆混合完才停」（原本那一顆不混合就停 => α≈1 的面元整顆被丟掉）。backward 的 T／(1−α) 反推只會碰到最後貢獻者，1−α >= 1e-6 可準確反推。
+        #   需要光柵器 ALPHA_ONE_SUPPORTED（11-29 之後的版本）；開了它就不看 alpha_max_999。
+        self.alpha_max_one = alpha_max_one
+        if alpha_max_one:
+            import diff_trim_surfel_rasterization as _R
+            if not getattr(_R, "ALPHA_ONE_SUPPORTED", False):
+                raise RuntimeError("alpha_max_one 需要 11-29 之後的光柵器（ALPHA_ONE_SUPPORTED）—— 沒重編或沒用另編的版本")
         # ★ 2026-11-08 t_sat_1e3（使用者「減少 tile／每像素工作量」）：像素飽和門檻 test_T < 1e-4 => 1e-3（忽略的顏色 <= 0.1%）。
         #   0.99 上限下第一層不透明後 T＝0.01，第二層 test_T＝1e-4 沒小於 1e-4 => 被混合；1e-3 => 像素在第一層後就停。所有渲染同一門檻。
         self.t_sat_1e3 = t_sat_1e3
@@ -581,7 +590,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
             # 純量測（tools/tile_budget_audit.py）：每個 (tile, 顆粒) 配對的幾何有效／遮擋可達／逐像素工作量
             **({"audit_tiles": True} if kwargs.get("_audit", False) else {}),
             **({"record_reduce": True} if (record_transmittance and getattr(self, "record_reduce", False)) else {}),
-            **({"alpha_999": True} if getattr(self, "alpha_max_999", False) else {}),
+            **({"alpha_999": True} if (getattr(self, "alpha_max_999", False) and not getattr(self, "alpha_max_one", False)) else {}),
+            **({"alpha_one": True} if getattr(self, "alpha_max_one", False) else {}),
             **({"t_sat_1e3": True} if getattr(self, "t_sat_1e3", False) else {}),
             **({"t_sat_1e5": True} if getattr(self, "t_sat_1e5", False) else {}),
             # ★ 2026-11-07 record_T：record pass 回傳逐顆「每覆蓋像素平均 T」（到達該顆時的穿透率）而不是平均 T*alpha（逐顆可見度）

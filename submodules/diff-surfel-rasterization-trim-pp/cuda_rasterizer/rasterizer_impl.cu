@@ -541,7 +541,8 @@ int CudaRasterizer::Rasterizer::forward(
 	                      | ((lean & 65536) ? 32 : 0) | ((lean & 131072) ? 64 : 0));
 	FORWARD::setRecordT((lean & 256) != 0);   // ★ 2026-11-07 bit 256 = record 模式累加 Σ T（逐顆可見度）
 	FORWARD::setTSat((lean & 1024) ? 0.001f : ((lean & 2048) ? 0.00001f : 0.0001f));   // ★ 2026-11-08 bit 1024 = 飽和門檻 1e-3、bit 2048 = 1e-5（原 1e-4）
-	FORWARD::setAlphaMax((lean & 512) ? 0.999f : 0.99f);   // ★ 2026-11-07 bit 512 = alpha 上限 0.999
+	FORWARD::setAlphaMax((lean & 262144) ? 0.999999f : ((lean & 512) ? 0.999f : 0.99f));   // ★ 2026-11-07 bit 512 = alpha 上限 0.999；★ 11-29 bit 262144 = 上限 1（1−1e-6）
+	FORWARD::setInclLast((lean & 262144) != 0);   // ★ 11-29 上限 1：飽和的那一顆混合完才停
 	CHECK_CUDA(FORWARD::render(
 		tile_grid, block,
 		imgState.ranges,
@@ -633,7 +634,8 @@ void CudaRasterizer::Rasterizer::backward(
 	const float* color_ptr = (colors_precomp != nullptr) ? colors_precomp : geomState.rgb;
 	const float* depth_ptr = geomState.depths;
 	const float* transMat_ptr = (transMat_precomp != nullptr) ? transMat_precomp : geomState.transMat;
-	BACKWARD::setAlphaMax((geom_grad & 128) ? 0.999f : 0.99f);   // ★ 2026-11-07 bit 128 = alpha 上限 0.999（與 forward 相同）
+	BACKWARD::setAlphaMax((geom_grad & 8192) ? 0.999999f : ((geom_grad & 128) ? 0.999f : 0.99f));   // ★ 11-29 bit 8192 = 上限 1（1−1e-6，與 forward 相同）
+	//   // ★ 2026-11-07 bit 128 = alpha 上限 0.999（與 forward 相同）
 	// ★ 2026-11-16 backward 旗標 bit 256＝逐 warp 精確支撐盒跳過（opt 與 GEOM 兩條路徑）、bit 512＝逐 warp 配對位元（需 bit 16；同時把近平面判準改成跟 forward 一樣）
 	BACKWARD::setSkipFlags(((geom_grad & 256) ? 2 : 0) | ((geom_grad & 512) ? 4 : 0) | ((geom_grad & 2048) ? 16 : 0) | ((geom_grad & 4096) ? 32 : 0));
 	CHECK_CUDA(BACKWARD::render(

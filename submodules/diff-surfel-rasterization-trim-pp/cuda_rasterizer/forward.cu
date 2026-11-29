@@ -26,6 +26,13 @@ __device__ float g_alpha_max = 0.99f;
 // ★ 2026-11-08 飽和門檻（使用者「減少 tile／每像素工作量」）：像素在 test_T < g_t_sat 時停止；預設 1e-4＝原行為（逐位元相同）。
 //   lean bit 1024 => 1e-3（忽略的顏色 <= 0.1%，不到 8 位元色階半格）。backward 跟著 forward 的最後貢獻者走，不用改。
 __device__ float g_t_sat = 0.0001f;
+// ★ 2026-11-29 alpha 上限 1（使用者「我要的是 1 不是 0.999，把會出問題的部分改掉」；lean bit 262144）：
+//   問題 1：原本 test_T < g_t_sat 的那一顆「不混合就停」=> α≈1 的面元整顆被丟掉（像素停在它前面）。
+//     => g_incl_last：這一顆照樣混合、更新 T，然後才停（它是最後貢獻者，backward 從它開始往回走）。
+//   問題 2：backward 用 T／(1−α) 往回推 => α 不能真的等於 1。上限設 1−1e-6（0.999999f；1−α 在 float 精確，T_final＝T·(1−α) 可以準確反推；
+//     背景漏光 1e-6，畫面上等於 1）。只會是最後貢獻者的 α 接近 1，所以只有它的反推要除 1e-6 級的數，之前的都正常。
+//   關閉時 g_incl_last＝false、上限照舊 => 逐位元同原行為。
+__device__ bool g_incl_last = false;
 __device__ int g_skipf = 0;   // ★ 2026-11-16 A-1／A-3（見 FORWARD::setSkipFlags）
 // ★ 2026-11-11 逐像素深度上限圖（auxiliary.h CAP_OFFSET）：g_cap_n＝圖的像素數（要等於 W*H 才用；0＝沒設）。
 //   呼叫端（Python 的 autograd Function）只在那一次 forward／backward 前後設定與清掉 => 其他渲染（驗證、trim record）不受影響。
@@ -894,10 +901,11 @@ renderCUDA(
 					if (alpha < 1.0f / 255.0f)
 						break;
 					float test_T = T * (1 - alpha);
+					bool stop_after = false;   // ★ 11-29 alpha 上限 1：這一顆混合完才停
 					if (test_T < g_t_sat)
 					{
-						done = true;
-						break;
+						if (!g_incl_last) { done = true; break; }
+						stop_after = true;
 					}
 
 
@@ -955,6 +963,7 @@ renderCUDA(
 					// pixel.
 					last_contributor = contributor;
 					if (rec_pair) { if (a3) ((volatile unsigned char*)&s_wm[j])[wid] = 1; else s_used[j] = 1; }   // 多個像素同時寫 1 => 良性競爭
+					if (stop_after) done = true;
 				} while (0);
 				const unsigned hm = __ballot_sync(0xffffffffu, acc_hit);
 				if (hm) {
@@ -1037,10 +1046,11 @@ renderCUDA(
 			if (alpha < 1.0f / 255.0f)
 				continue;
 			float test_T = T * (1 - alpha);
+			bool stop_after = false;   // ★ 11-29 alpha 上限 1：這一顆混合完才停
 			if (test_T < g_t_sat)
 			{
-				done = true;
-				continue;
+				if (!g_incl_last) { done = true; continue; }
+				stop_after = true;
 			}
 
 
@@ -1098,6 +1108,7 @@ renderCUDA(
 			// pixel.
 			last_contributor = contributor;
 			if (rec_pair) { if (a3) ((volatile unsigned char*)&s_wm[j])[wid] = 1; else s_used[j] = 1; }   // 多個像素同時寫 1 => 良性競爭
+			if (stop_after) done = true;
 		}
 		if (rec_pair || rec_acc) {
 			block.sync();
@@ -1238,7 +1249,7 @@ auditCUDA(
 			s_geo[j] = 1;
 			if (!live) continue;
 			float test_T = T * (1 - alpha);
-			if (test_T < g_t_sat) { done = true; continue; }
+			if (test_T < g_t_sat) { done = true; if (!g_incl_last) continue; }   // ★ 11-29 alpha 上限 1：混合完才停
 			T = test_T;
 			n_blend += 1.f;
 		}
@@ -1355,9 +1366,10 @@ recordReduceCUDA(
 							if (alpha >= 1.0f / 255.0f)
 							{
 								float test_T = T * (1 - alpha);
-								if (test_T < g_t_sat)
+								if (test_T < g_t_sat) {
 									done = true;
-								else
+									if (g_incl_last) T = test_T;   // ★ 11-29 alpha 上限 1
+								} else
 									T = test_T;
 							}
 						}
@@ -1418,6 +1430,13 @@ void FORWARD::setSkipFlags(int f)
 {
 	static int cur = -1;
 	if (f != cur) { cudaMemcpyToSymbol(g_skipf, &f, sizeof(int)); cur = f; }
+}
+
+void FORWARD::setInclLast(bool on)
+{
+	static int cur = -1;
+	const int v = on ? 1 : 0;
+	if (v != cur) { const bool b = on; cudaMemcpyToSymbol(g_incl_last, &b, sizeof(bool)); cur = v; }
 }
 
 void FORWARD::setTSat(float t)
