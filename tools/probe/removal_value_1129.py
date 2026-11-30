@@ -94,6 +94,14 @@ def _rank(x):
     r = torch.empty_like(x); r[torch.argsort(x)] = torch.arange(x.numel(), device=x.device, dtype=x.dtype) / max(x.numel() - 1, 1); return r
 scores["rankVC_R"] = 0.5 * (_rank(V / Cc) + _rank(R))
 scores["rankV_R"] = 0.5 * (_rank(V) + _rank(R))
+# ★ 12-01（Gemini 提問包 Q1 的兩個離線變體）：R 是像素總和 => 偏袒巨大面元（訓練版 rkvr 單塊巨大覆蓋 x1.5～2）
+#   rankVC_RC：R 也除以 C（每單位覆蓋的移除影響）再取名次平均
+#   rankVC_R_cq<q>：覆蓋 C 在前 (100−q)% 的顆粒不給 R 保護（R 名次換成它自己的 V/C 名次）
+scores["rankVC_RC"] = 0.5 * (_rank(V / Cc) + _rank(R / Cc))
+for _q in (85, 95):
+    _cth = torch.quantile(C[seen].float()[torch.randperm(int(seen.sum()), device=dev)[:2_000_000]], _q / 100.0).to(C.dtype)
+    _rvc = _rank(V / Cc)
+    scores[f"rankVC_R_cq{_q}"] = torch.where(C >= _cth, _rvc, 0.5 * (_rvc + _rank(R)))
 for c in a.crit:
     s = scores[c].clone(); s[~seen] = -1.0
     scores[c] = s
