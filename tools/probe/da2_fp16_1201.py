@@ -23,7 +23,7 @@ ap.add_argument("--encoder", default="vitl")
 ap.add_argument("--da2_path", default=os.path.join("utils", "Depth-Anything-V2"))
 a = ap.parse_args()
 
-sys.path.insert(0, a.da2_path)
+sys.path.insert(0, a.da2_path); sys.path.append(".")      # 本機：套件在 repo 根目錄的 depth_anything_v2 符號連結；lab：在 da2_path 裡
 from depth_anything_v2.dpt import DepthAnythingV2
 
 cfg = {'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]},
