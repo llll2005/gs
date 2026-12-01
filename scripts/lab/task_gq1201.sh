@@ -7,7 +7,8 @@
 #         區域：4x4 的 0 1 4 5（＝2x2 的 0）與 2 3 6 7（高樓；＝2x2 的 1）、2x2 的 0 與 1、全場景；附 fused-SSIM 計時
 #   rank  rkvr 的兩個離線名次變體（11-28 存的 V／C／R，最終版；同 11-28 的工具與環境）
 #   fp16  Depth Anything V2 FP16 推論的誤差與時間
-# 用法（佇列）：[solo] bash scripts/lab/task_gq1201.sh q1｜[solo] bash scripts/lab/task_gq1201.sh q5｜bash scripts/lab/task_gq1201.sh rank｜[solo] bash scripts/lab/task_gq1201.sh fp16
+#   sheet 張面可化約度（使用者 12-01）：最終版全場景，共面相鄰面元壓成「共用平面＋成員低維參數」後 MatrixCity test 741 幀（不重訓）；tools/probe/sheet_reduce_1201.py
+# 用法（佇列）：[solo] bash scripts/lab/task_gq1201.sh q1｜[solo] bash scripts/lab/task_gq1201.sh q5｜bash scripts/lab/task_gq1201.sh rank｜[solo] bash scripts/lab/task_gq1201.sh fp16｜[solo] bash scripts/lab/task_gq1201.sh sheet
 # Q3（300 步 profiler 的完整版）不在這裡：用 task_mech_time.sh 的 MT_TUNE_ARMS 模式跑一整塊 17k（佇列另一行）
 case "${1:-}" in -h|--help) exec bash "$(dirname "$0")/../_help.sh" "$0" ;; "") bash "$(dirname "$0")/../_help.sh" "$0"; exit 2 ;; esac
 set -u
@@ -49,5 +50,8 @@ case "$1" in
     $PY tools/probe/removal_value_1129.py --load outputs/lab/removal_value_1129.pt --crit V/C rankVC_R rankVC_RC rankVC_R_cq85 rankVC_R_cq95 > logs/gq1201_rank.log 2>&1 ;;
   fp16)
     $PY tools/probe/da2_fp16_1201.py --n 120 > logs/gq1201_fp16.log 2>&1 ;;
-  *) echo "⛔ 不認得 $1（q1／q5／rank／fp16）"; exit 2 ;;
+  sheet)
+    $PY tools/probe/sheet_reduce_1201.py --ckpt $FINAL --blocks all --eval_test --no_fid --pair_views 20 \
+      --settings ${SHEET_SETTINGS:-10:0.25 20:0.5 30:1.0} --ranks -1 2 > logs/gq1201_sheet.log 2>&1 ;;
+  *) echo "⛔ 不認得 $1（q1／q5／rank／fp16／sheet）"; exit 2 ;;
 esac
