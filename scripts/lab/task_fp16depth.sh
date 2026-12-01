@@ -48,6 +48,7 @@ case "$1" in
     PYTHONPATH=/root/rast_alt/shw1129 CITYGS_DATA="$DST" CITYGS_DEMO=1 CITYGS_RUN_NAME=lab/$RUN bash scripts/lab/task_tune25.sh "$B" "$ARM" ;;
   eval)
     B=${2:?塊}
-    PYTHONPATH=/root/rast_alt/shw1129 TUNE_BASE=fs1130_nol2 TUNE_BASE_LBL=新預設 TUNE_EXTRA="FP16深度=$RUN" bash scripts/lab/task_tune25.sh eval "$B" fp16 ;;
+    # ★ 12-01 換塊的底＝新預設的合併模型（不設 SWAP_MERGED 會找已刪的 full44_best => 換塊評測 IndexError，第一次評估只剩 CPU 項）
+    SWAP_MERGED=outputs/lab/fs1130_nol2 PYTHONPATH=/root/rast_alt/shw1129 TUNE_BASE=fs1130_nol2 TUNE_BASE_LBL=新預設 TUNE_EXTRA="FP16深度=$RUN" bash scripts/lab/task_tune25.sh eval "$B" fp16 ;;
   *) echo "⛔ 不認得 $1（depth／prep／train／eval）"; exit 2 ;;
 esac

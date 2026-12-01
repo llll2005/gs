@@ -117,6 +117,7 @@ else:
     COEF = SH[:, 1:, :]
 VCOL = torch.cat([SH[:, 0, :], COEF.reshape(N, -1)], 1)      # [N, D]
 D = VCOL.shape[1]
+del COEF
 BASE_PP = 3 + 4 + 2 + 1 + D                                  # 現行每顆存的 float：位置 3、四元數 4、尺度 2、不透明 1、顏色 D
 print(f"[參數] 現行每顆 {BASE_PP} 個 float（位置 3＋四元數 4＋尺度 2＋不透明 1＋顏色 {D}）", flush=True)
 
@@ -244,11 +245,17 @@ def color_compress(sid, nS, r, chunk=400_000):
             coef = torch.einsum("nd,ndr->nr", Z[s:s + chunk], b)
             Vn[s:s + chunk] = mu[g[s:s + chunk]] + torch.einsum("nr,ndr->nd", coef, b)
         del B
-    Vall = VCOL.clone(); Vall[m] = Vn
-    dc = Vall[:, :3]
-    co = Vall[:, 3:].reshape(N, K, 3)
-    rest = torch.einsum("lk,nkc->nlc", U, co) if U is not None else co
-    return torch.cat([dc[:, None, :], rest], 1).to(orig["shs"].dtype).contiguous()
+    del Z, V
+    # ★ 12-01 全場景（1,600 萬顆）OOM：不再複製整份 VCOL 再 cat；只把成員那幾列寫回 orig 的複本
+    out = orig["shs"].clone()
+    idx = torch.nonzero(m).squeeze(1)
+    for s in range(0, idx.shape[0], chunk):
+        ii = idx[s:s + chunk]; vn = Vn[s:s + chunk]
+        co = vn[:, 3:].reshape(-1, K, 3)
+        out[ii, 0, :] = vn[:, :3].to(out.dtype)
+        out[ii, 1:, :] = (torch.einsum("lk,nkc->nlc", U, co) if U is not None else co).to(out.dtype)
+    del Vn
+    return out
 
 
 def n_params(sid, nS, r):
@@ -351,6 +358,40 @@ if ref:
     p0, _ = fidelity(orig)
     print(f"[保真] 自我檢查：原模型對自己 {p0:.1f} dB（應為上限 120）", flush=True)
 
+# ── MatrixCity test 741 幀對 GT ──
+if a.eval_test:
+    from PIL import Image
+    from internal.utils.ssim import ssim as ssim_fn
+    from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
+    names, cams = eot.load_test_cameras(a.test_dir, 1.2)
+    tsel = list(range(0, len(names), a.test_stride))
+    lpips_fn = LearnedPerceptualImagePatchSimilarity(normalize=True, net_type="alex").to(dev)
+    gts = {}
+
+    def gt_of(i, like):
+        if i not in gts:
+            pil = Image.open(os.path.join(a.test_dir, "images_1.2", names[i])).convert("RGB")
+            if pil.size != (like.shape[2], like.shape[1]):
+                pil = pil.resize((like.shape[2], like.shape[1]), Image.LANCZOS)
+            gts[i] = torch.from_numpy(np.array(pil, np.uint8)).permute(2, 0, 1).contiguous()
+        return gts[i].to(dev).float() / 255.
+
+    def evaluate(label, props):
+        model.properties = props
+        ps, ss, ls = [], [], []
+        with torch.no_grad():
+            for i in tsel:
+                out = renderer(cams[i].to_device(dev), model, bg_color=bg)["render"].clamp(0, 1)
+                gt = gt_of(i, out)
+                ps.append(float(-10 * torch.log10(((out - gt) ** 2).mean().clamp_min(1e-12))))
+                ss.append(float(ssim_fn(out, gt))); ls.append(float(lpips_fn(out[None], gt[None])))
+        model.properties = orig
+        print(f"[GT] {label:<34} PSNR {np.mean(ps):.3f}  SSIM {np.mean(ss):.4f}  LPIPS {np.mean(ls):.4f}", flush=True)
+
+    print(f"\n=== MatrixCity test {len(tsel)} 幀（★ 12-01 每組門檻算完就評，不留整份壓平結果，避免全場景 OOM）===", flush=True)
+    evaluate("不壓", orig)
+    EVR = a.eval_ranks if a.eval_ranks is not None else a.ranks
+
 results = []
 for st in a.settings:
     th, tau = (float(v) for v in st.split(":"))
@@ -386,47 +427,16 @@ for st in a.settings:
             row[f"fid{r}"] = pf
         row[f"par{r}"] = npar / (N * BASE_PP) - 1
         print(txt, flush=True)
+        if a.eval_test and r in EVR:
+            evaluate(f"{th:g}°/{tau:g}x 顏色{'不壓' if r < 0 else f'{r}維'}（參數 {100 * row[f'par{r}']:+.1f}%）", props)
         del shs_r, props
+        torch.cuda.empty_cache()
     if ref:   # 只壓顏色（幾何不動）——拆開兩者的貢獻
         for r in [x for x in a.ranks if x >= 0][:2]:
             pf, md = fidelity(dict(orig, shs=color_compress(sid, nS, r)))
             print(f"[保真] 只壓顏色 {r} 維（幾何不動）：PSNR {pf:.2f} dB", flush=True)
-    results.append((row, sid, fr, means_s, rots_s))
+    results.append(row)
+    del sid, fr, means_s, rots_s
+    torch.cuda.empty_cache()
 
-# ── MatrixCity test 741 幀對 GT ──
-if a.eval_test:
-    from PIL import Image
-    from internal.utils.ssim import ssim as ssim_fn
-    from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
-    names, cams = eot.load_test_cameras(a.test_dir, 1.2)
-    tsel = list(range(0, len(names), a.test_stride))
-    lpips_fn = LearnedPerceptualImagePatchSimilarity(normalize=True, net_type="alex").to(dev)
-    gts = {}
-
-    def gt_of(i, like):
-        if i not in gts:
-            pil = Image.open(os.path.join(a.test_dir, "images_1.2", names[i])).convert("RGB")
-            if pil.size != (like.shape[2], like.shape[1]):
-                pil = pil.resize((like.shape[2], like.shape[1]), Image.LANCZOS)
-            gts[i] = torch.from_numpy(np.array(pil, np.uint8)).permute(2, 0, 1).contiguous()
-        return gts[i].to(dev).float() / 255.
-
-    def evaluate(label, props):
-        model.properties = props
-        ps, ss, ls = [], [], []
-        with torch.no_grad():
-            for i in tsel:
-                out = renderer(cams[i].to_device(dev), model, bg_color=bg)["render"].clamp(0, 1)
-                gt = gt_of(i, out)
-                ps.append(float(-10 * torch.log10(((out - gt) ** 2).mean().clamp_min(1e-12))))
-                ss.append(float(ssim_fn(out, gt))); ls.append(float(lpips_fn(out[None], gt[None])))
-        model.properties = orig
-        print(f"[GT] {label:<34} PSNR {np.mean(ps):.3f}  SSIM {np.mean(ss):.4f}  LPIPS {np.mean(ls):.4f}", flush=True)
-
-    print(f"\n=== MatrixCity test {len(tsel)} 幀 ===", flush=True)
-    evaluate("不壓", orig)
-    for row, sid, fr, means_s, rots_s in results:
-        for r in (a.eval_ranks if a.eval_ranks is not None else a.ranks):
-            lab = f"{row['theta']:g}°/{row['tau']:g}x 顏色{'不壓' if r < 0 else f'{r}維'}（參數 {100 * row.get(f'par{r}', float('nan')):+.1f}%）"
-            evaluate(lab, dict(orig, means=means_s, rotations=rots_s, shs=color_compress(sid, row["nS"], r)))
 print("DONE", flush=True)

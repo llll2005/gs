@@ -126,6 +126,11 @@ class GaussianModelLoader:
                                 and "outside_pool" not in checkpoint)
                 if not _keep_lowdim:
                     model_state_dict["gaussians.shs_rest"] = torch.einsum("lj,njc->nlc", _U, model_state_dict["gaussians.shs_rest"]).expand(-1, -1, 3).contiguous()   # ★ 11-29 白色秩 1 [N,K,1] 也展開成三色版
+        # ★ 12-01 逐塊 ckpt 的白色秩 1 是 15 維 [N,15,1]（不走上面的基底分支）=> 也展開成三色版（三個色版共用＝與 _get_shs_basis 相同；
+        #   block_f1／smallobj／swap_block_eval 原本在這裡 size mismatch）
+        if (not _keep_lowdim and "gaussians.shs_rest" in model_state_dict
+                and model_state_dict["gaussians.shs_rest"].dim() == 3 and model_state_dict["gaussians.shs_rest"].shape[-1] == 1):
+            model_state_dict["gaussians.shs_rest"] = model_state_dict["gaussians.shs_rest"].expand(-1, -1, 3).contiguous()
         model.setup_from_number(model_state_dict["gaussians.means"].shape[0])
         if _keep_lowdim:
             model.gaussians["shs_rest"] = torch.nn.Parameter(torch.zeros(tuple(model_state_dict["gaussians.shs_rest"].shape)))
