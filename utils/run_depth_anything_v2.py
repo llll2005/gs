@@ -21,6 +21,8 @@ parser.add_argument("--extensions", "-e", default=["jpg", "JPG", "jpeg", "JPEG",
 parser.add_argument("--preview", "-p", action="store_true", default=False)
 parser.add_argument("--colormap", type=str, default="default")
 parser.add_argument("--da2_path", type=str, default=os.path.join(os.path.dirname(__file__), "Depth-Anything-V2"))
+parser.add_argument("--fp16", action="store_true", default=False,
+                    help="★ 12-01 FP16 推論（torch.autocast；輸出轉回 float32 再正規化）。預設關＝與原本逐位元相同")
 configure_arg_parser(parser)
 args = parser.parse_args()
 
@@ -62,7 +64,10 @@ try:
             image_path, raw_image = image_reader.get()
             image_name = image_path[len(args.image_dir):].lstrip(os.path.sep)
 
-            depth = depth_anything.infer_image(raw_image, args.input_size)
+            with torch.autocast("cuda", dtype=torch.float16, enabled=bool(args.fp16)):
+                depth = depth_anything.infer_image(raw_image, args.input_size)
+            if args.fp16:
+                depth = np.asarray(depth, dtype=np.float32)
             normalized_depth = (depth - depth.min()) / (depth.max() - depth.min())
 
             if args.downsample_factor != 1:
