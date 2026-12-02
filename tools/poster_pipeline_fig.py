@@ -592,7 +592,7 @@ def draw():
         surfel(1437 + dx, 408 + dy, (22, 0), (6, 13), c)
     text(1437, 458, "位置・形狀", size=15, fill=SUB)
     text(1437, 480, "不透明度・顏色", size=15, fill=SUB)
-    text(1437, 512, "參數 58 → 34 個", size=15, fill=ORG_D, weight=700)
+    text(1437, 512, "參數 58 → 20 個", size=15, fill=ORG_D, weight=700)   # ★ 12-03 白色 SH：DC 3＋7 個三色共用＋幾何 10
     # 渲染器（改良 4）
     node(1572, R1, 220, R1H, None)
     add(f'<circle cx="1596" cy="{R1 + 23}" r="14" fill="{ORG}"/>')
@@ -639,7 +639,7 @@ def draw():
     tag(1505, R2 + 167, 2)
     # 損失
     node(1660, R2, 335, R2H, "損失（與照片比較）")
-    text(1678, R2 + 59, '顏色：L1＋<tspan fill="#C2611F" font-weight="700">L2</tspan>＋SSIM', size=15, fill=SUB, anchor="start")
+    text(1678, R2 + 59, '顏色：L1＋SSIM', size=15, fill=SUB, anchor="start")   # ★ 12-03 新預設拿掉 L2（fs1130_nol2）
     text(1678, R2 + 87, '幾何：<tspan fill="#C2611F" font-weight="700">逐貢獻深度上限</tspan>', size=15, fill=SUB, anchor="start")
     tag(1840, R2 + 83, 1)
     text(1723, R2 + 115, '法向・<tspan fill="#C2611F" font-weight="700">深度失真</tspan>・<tspan fill="#C2611F" font-weight="700">鄰域平面</tspan>', size=15, fill=SUB, anchor="start")
@@ -661,7 +661,7 @@ def draw():
 
     end()
     # 改良 3：右欄（直式），連到 2D 高斯的「顏色」
-    c3x, c3y, c3w, c3h = 2370, 175, 240, 595
+    c3x, c3y, c3w, c3h = 2370, 175, 240, 622   # ★ 12-03 多一行（三色共用）
     rect(c3x, c3y, c3w, c3h, fill="#ffffff", stroke=EDGE, sw=1.8, rx=10)
     badge(c3x + 22, c3y + 32, 3, "顏色只學看得到的方向", size=18)
     scx, scy, sr = c3x + c3w / 2, c3y + 180, 48
@@ -694,8 +694,9 @@ def draw():
     text(scx, c3y + 451, "所以只學看得到的方向", size=15, fill=SUB)
     line(c3x + 20, c3y + 474, c3x + c3w - 20, c3y + 474, stroke=EDGE, sw=1.2, cap="butt")
     text(scx, c3y + 502, "16 個係數：看得到 10、學 8", size=15, fill=SUB)
-    text(scx, c3y + 528, "每個高斯參數 58 → 34", size=15, fill=SUB)
-    text(scx, c3y + 556, "訓練顯存峰值 −30%", size=16, fill=ORG_D, weight=700)
+    text(scx, c3y + 528, "隨視角的 7 個三色共用", size=15, fill=ORG_D, weight=700)   # ★ 12-03 白色 SH（fs1130_shw）
+    text(scx, c3y + 554, "每個高斯參數 58 → 20", size=15, fill=SUB)
+    text(scx, c3y + 584, "訓練顯存峰值 −42%", size=16, fill=ORG_D, weight=700)   # 3.79 → 2.21 GB（40 §1.5、46 白色 SH）
     # 連線：2D 高斯（中欄左上）→ 改良 3
     polyline([(1718, 205), (1718, 150), (c3x + c3w / 2, 150), (c3x + c3w / 2, c3y - 4)], stroke=ORG, sw=2.2, dash="5 4", marker="ah_org")
     text(2060, 142, "作用在高斯的顏色", size=15, fill=ORG_D, weight=700)
@@ -767,7 +768,7 @@ def draw():
     text(2148, 778, "新視角影像", size=18, weight=700)
     text(2292, 778, "表面幾何", size=18, weight=700)
     text(2148, 802, "741 張測試視角", size=14, fill=SUB)
-    text(2148, 822, "每秒算繪 109 張", size=14, fill=SUB)
+    text(2148, 822, "每秒算繪 106 張", size=14, fill=SUB)   # ★ 12-03 fs1130_nol2 106.4 FPS
     text(2292, 802, "對 MatrixCity", size=14, fill=SUB)
     text(2292, 822, "點雲算 F1", size=14, fill=SUB)
     add('</g>')
@@ -777,7 +778,7 @@ def draw():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="紀錄/海報圖/流程圖_v2")
+    ap.add_argument("--out", default="紀錄/海報圖/流程圖_v3")   # ★ 12-03 v3＝新預設（v2 保留）
     ap.add_argument("--scale", type=float, default=2.0)
     a = ap.parse_args()
     draw()
