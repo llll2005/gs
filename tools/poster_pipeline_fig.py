@@ -768,7 +768,8 @@ def draw():
     text(2148, 778, "新視角影像", size=18, weight=700)
     text(2292, 778, "表面幾何", size=18, weight=700)
     text(2148, 802, "741 張測試視角", size=14, fill=SUB)
-    text(2148, 822, "每秒算繪 106 張", size=14, fill=SUB)   # ★ 12-03 fs1130_nol2 106.4 FPS
+    text(2148, 822, "每秒算繪 104 張", size=14, fill=SUB)   # ★ 12-03 fs1130_nol2 評測不展開 SH：104.1 FPS、峰值 3.42 GiB（兩個數字同一次量）
+    text(2148, 842, "算繪顯存 3.4 GB", size=14, fill=SUB)
     text(2292, 802, "對 MatrixCity", size=14, fill=SUB)
     text(2292, 822, "點雲算 F1", size=14, fill=SUB)
     add('</g>')
@@ -778,7 +779,7 @@ def draw():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="紀錄/海報圖/流程圖_v3")   # ★ 12-03 v3＝新預設（v2 保留）
+    ap.add_argument("--out", default="紀錄/海報圖/流程圖_v4")   # ★ 12-03 v4＝算繪改成不展開 SH 的 104 張／秒、3.4 GB（v3、v2 保留）
     ap.add_argument("--scale", type=float, default=2.0)
     a = ap.parse_args()
     draw()

@@ -14,7 +14,7 @@
 #   bash scripts/prep_pipeline.sh <現行資料夾> <目標資料夾> [平行數]
 #   單目深度預設 FP16（12-03 採用）；PREP_FP16=0＝FP32
 #   PREP_FROM=<N>：從第 N 步接著跑；PREP_ONLY="5 11"：只跑這幾步（前面的產出照用，計時表接在後面寫、不清空；11-19 第 11 步失敗後重跑第 5、11 步用）
-case "${1:-}" in -h|--help|"") sed -n 2,13p "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help|"") sed -n 2,16p "$0"; exit 0 ;; esac
 set -u
 SRC=$(realpath "$1"); DST=$2; J=${3:-8}
 cd "$(dirname "$0")/.." || exit 1
