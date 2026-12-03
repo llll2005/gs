@@ -85,6 +85,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
             bwd_zero_grad_skip: bool = False,
             skip_unscored_pixels: bool = False,
             trim_running_vc: bool = False,
+            trim_late_until: int = 0,
+            trim_late_ratio: float = 0.0,
             trim_running_warp: bool = False,
             vc_cost_exact: bool = False,
             vc_value_mask: bool = False,
@@ -222,6 +224,13 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #                    支撐外的在 loss 加 rho/2·mean((o+λ)²)（λ 每次投影累加 o）把 opacity 拉向 0、由 MCMC 回收；
         #                    增生期最後一次 trim 把仍在支撐外的硬剪掉。出處：GaussianSpa（ADMM 稀疏化）＋判準換成我方 V/C。
         self.trim_running_vc = trim_running_vc
+        # ★ 2026-12-03 後段 trim（使用者「如果合併只是拿顆數跟分數換效率，為啥不直接把 trim 比例增加，讓它在後半段消除的量跟合併一樣」）：
+        #   trim_late_until > 增生期終點（densify_until）時，累加式 V/C trim 繼續做到這一步；增生期之後每次剪 trim_late_ratio
+        #   （增生期照舊 prune_ratio）。增生期結束後 MCMC 不再補到 cap => 這段剪掉的不會被補回，顆數真的變少（跟合併扣名額同效果）。
+        #   0＝關（原行為逐位元相同）。需要 trim_running_vc。
+        self.trim_late_until = int(trim_late_until or 0)
+        self.trim_late_ratio = float(trim_late_ratio or 0.0)
+        self._late_from = None
         # ★ 2026-11-05 trim_running_warp（使用者 11-05「V/C 累加直接對 forward 作看看」）：訓練中累加 V/C 先在 warp 內加總
         #   （光柵器 forward.cu WACC：ballot＋popc 算覆蓋數、shuffle 加總 T·α，每個 j 每個 warp 只寫一次 shared）。
         #   原本 32 條執行緒同時對同一個 shared 位址做 atomic（10-24 量：增生期 forward 13.0 ms 裡 3.7 ms）。
@@ -1191,7 +1200,15 @@ class SepDepthTrim2DGSRenderer(Renderer):
             print(f"[trim-minpx] step {step}（解析度 x{_rs_now:g}）：每視角 < {_mpx:g} px 的 {int(_unres.sum()):,} 顆這輪不排名"
                   f"（{100 * float(_unres.sum()) / max(int((C > 0).sum()), 1):.1f}% 的被看到顆粒）", flush=True)
         n_seen = int(seen.sum())
-        k_cut = int(self.prune_ratio * pc.get_xyz.shape[0])
+        _ratio = self.prune_ratio
+        _lf = getattr(self, "_late_from", None)
+        if _lf is not None and step > _lf:              # ★ 12-03 後段 trim：增生期之後用 trim_late_ratio（剪掉的不補回）
+            _ratio = float(getattr(self, "trim_late_ratio", 0.0) or 0.0)
+            if not getattr(self, "_late_announced", False):
+                self._late_announced = True
+                print(f"[trim-late] ✅ 首次觸發 step {step}：增生期（到 {_lf}）結束後繼續 V/C trim 到 {until}，"
+                      f"每次剪 {100 * _ratio:g}%（不補回）；現在 N={pc.get_xyz.shape[0]:,}", flush=True)
+        k_cut = int(_ratio * pc.get_xyz.shape[0])
         thr = torch.kthvalue(score.float().cpu(), max(1, min(k_cut, n_seen))).values.to(score.device) if n_seen > 0 and k_cut > 0 else None
         low = (score <= thr) & seen if thr is not None else torch.zeros_like(seen)
         if _low0 is not None and thr is not None:
@@ -1513,6 +1530,9 @@ class SepDepthTrim2DGSRenderer(Renderer):
         until = self.contribution_prune_until_iter
         if until < 0:
             until = module.density_controller.config.densify_until_iter
+        if int(getattr(self, "trim_late_until", 0) or 0) > until and getattr(self, "trim_running_vc", False):   # ★ 12-03 後段 trim
+            self._late_from = until
+            until = int(self.trim_late_until)
         _sch = str(getattr(self, "trim_schedule", "") or "").strip()
         _tau = None
         # ★ 2026-10-19 累加式 trim：超過 until 就停止累加（原本只在「until 那一步剛好觸發 trim」時才停；
