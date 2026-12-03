@@ -12,6 +12,7 @@
 # 拿掉的（新底用不到）：舊版塊外遮罩 block_masks44（65 分）、補點的其他 dup、舊 5x5 depth_init、平面外推、SfM 可見性快取（v4 已關）。
 # 用法（lab，[solo]：第 1 步要 GPU、其餘吃滿 CPU，不能和計時中的訓練同時跑）：
 #   bash scripts/prep_pipeline.sh <現行資料夾> <目標資料夾> [平行數]
+#   單目深度預設 FP16（12-03 採用）；PREP_FP16=0＝FP32
 #   PREP_FROM=<N>：從第 N 步接著跑；PREP_ONLY="5 11"：只跑這幾步（前面的產出照用，計時表接在後面寫、不清空；11-19 第 11 步失敗後重跑第 5、11 步用）
 case "${1:-}" in -h|--help|"") sed -n 2,13p "$0"; exit 0 ;; esac
 set -u
@@ -35,7 +36,9 @@ stage () {   # stage <名稱> <指令...>
   [ "$rc" = 0 ] || { echo "⛔ $n 失敗，停（看 $LOG）"; exit 3; }
 }
 s1 () {
-  $PY utils/run_depth_anything_v2.py "$DST/input" --output "$DST/estimated_depths_new" &
+  # ★ 12-03 使用者「FP16 採用」：單目深度預設用 FP16 推論（全場景 fs1201_fp16 對 fs1130_nol2 −0.002 dB、F1 打平；筆電每張 −28%）；PREP_FP16=0＝原本 FP32
+  local fp=""; [ "${PREP_FP16:-1}" = 1 ] && fp="--fp16"
+  $PY utils/run_depth_anything_v2.py "$DST/input" --output "$DST/estimated_depths_new" $fp &
   local p1=$!
   $PY tools/make_resized_images.py "$DST" --nproc 12 --rgb_cache &   # ★ 11-29 縮好的 960x540 快取（平面深度、海面、起點共用）；★ 11-30 併進預縮影像同一趟解碼
   local p2=$!
