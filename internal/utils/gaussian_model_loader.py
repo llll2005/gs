@@ -124,6 +124,11 @@ class GaussianModelLoader:
             if model_state_dict["gaussians.shs_rest"].shape[1] == _U.shape[1]:
                 _keep_lowdim = (os.environ.get("CITYGS_SH_KEEP_LOWDIM", "0") == "1" and _U.shape[1] < 15
                                 and "outside_pool" not in checkpoint)
+                if _keep_lowdim and model_state_dict["gaussians.shs_rest"].shape[-1] == 1:   # ★ 12-03 白色 [N,K,1]：光柵器不認得就照舊展開（不能硬送，會讀錯）
+                    import diff_trim_surfel_rasterization as _R0
+                    if not getattr(_R0, "SH_WHITE_SUPPORTED", False):
+                        print("[sh-lowdim] ⚠ 白色 SH 但光柵器沒有 SH_WHITE_SUPPORTED => 照舊展開", flush=True)
+                        _keep_lowdim = False
                 if not _keep_lowdim:
                     model_state_dict["gaussians.shs_rest"] = torch.einsum("lj,njc->nlc", _U, model_state_dict["gaussians.shs_rest"]).expand(-1, -1, 3).contiguous()   # ★ 11-29 白色秩 1 [N,K,1] 也展開成三色版
         # ★ 12-01 逐塊 ckpt 的白色秩 1 是 15 維 [N,15,1]（不走上面的基底分支）=> 也展開成三色版（三個色版共用＝與 _get_shs_basis 相同；

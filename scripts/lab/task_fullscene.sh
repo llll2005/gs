@@ -61,7 +61,8 @@ case "$MODE" in
     [ -n "$CK" ] || { echo "⛔ $R 沒有合併 ckpt（先 merge）"; exit 2; }
     L=logs/fullscene_test_${R}_$(date +%m%d_%H%M).log
     { echo "════ $R 合併模型：$CK（$(du -h "$CK" | cut -f1)）════"
-      $PY tools/eval_official_test.py --ckpt "$CK" --save_dir "$OUT/test_official"
+      # ★ 12-03 使用者「白 SH 進底了就別展開」：評測預設不展開低維 SH（741 張與展開版逐位元相同；峰值 5.69 -> 3.42 GiB、106.4 -> 104.1 FPS）；=0 照舊展開
+      CITYGS_SH_KEEP_LOWDIM=${CITYGS_SH_KEEP_LOWDIM:-1} $PY tools/eval_official_test.py --ckpt "$CK" --save_dir "$OUT/test_official"
     } 2>&1 | grep -vE 'pkg_resources|declare_namespace' | tee "$L"
     exit "${PIPESTATUS[0]}" ;;
 
