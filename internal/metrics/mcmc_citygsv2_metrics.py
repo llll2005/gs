@@ -357,6 +357,17 @@ class MCMCCityGSV2Metrics(CityGSV2Metrics):
     rgb_huber_delta_end: float = 0.0
     rgb_huber_ramp: str = "0.7,0.9"
     """δ 從 rgb_huber_delta 線性升到 rgb_huber_delta_end 的區間（總步數的比例；預設增生結束 70% 到 90%）。"""
+    rgb_csg: bool = False
+    """★ 2026-12-06 Gemini CSG-Loss（校準飽和增益）：像素顏色項整組（L1＋L2）換成
+    u + β(√(u+ε²) − ε) + γu²/(1+(u/τ)²)，u＝|算繪 − GT|（每像素每通道），對所有元素取平均；外層 (1−λ_dssim)＝0.8 照舊（不再另乘）。
+    推力（導數）＝1 + β/(2√(u+ε²)) + 2γu/(1+(u/τ)²)²：u→0 時 2.0、屋頂中位 0.0185 約 1.22、大誤差回落到 1（L1 的推力）。
+    C 區（GT＝detach 的算繪）u＝0、|e| 的子梯度 0 => 零梯度。需配 rgb_l2_weight 0（取代 L2）、不能跟 rgb_huber_delta 同開。"""
+    rgb_csg_beta: float = 0.04
+    rgb_csg_eps: float = 0.02
+    rgb_csg_gamma: float = 2.0
+    rgb_csg_tau: float = 0.16
+    rgb_csg_compile: bool = True
+    """True＝用 torch.compile 融成一個 kernel（失敗就自動退回一般寫法，log 會印走哪條路）。"""
     """★ 2026-10-31 L1 混 L2（使用者：少數視角的強證據被 L1 的「每像素只投正負 1 票」稀釋）：
     loss 另加 (1−λ_dssim)×w×mean((I_hat−I)²)。誤差 e 的像素梯度＝sign(e)＋2we —— w=2 時 e≈0.25 的像素是純 L1 的 2 倍。"""
     vrs_mode: str = ""
@@ -898,6 +909,48 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
         threading.Thread(target=_run, daemon=True, name="cap_plane_preload").start()
         print(f"[cap-plane] 背景預讀開始：{len(keys):,} 張（{d}）", flush=True)
 
+    @staticmethod
+    def _csg_eager(pred, gt, b: float, e: float, g: float, it2: float):
+        u = (pred - gt).abs()
+        return (u + b * (torch.sqrt(u + e * e) - e) + g * u * u / (1.0 + it2 * u * u)).mean()
+
+    def _csg_loss(self, pred, gt):
+        c = self.config
+        args = (float(c.rgb_csg_beta), float(c.rgb_csg_eps), float(c.rgb_csg_gamma), 1.0 / float(c.rgb_csg_tau) ** 2)
+        f = self._csg_fn
+        if f is not self._csg_eager:
+            try:
+                out = f(pred, gt, *args)
+                if not getattr(self, "_csg_checked", False):        # 第一次：編譯版與一般寫法的值要一樣
+                    self._csg_checked = True
+                    ref = self._csg_eager(pred.detach(), gt.detach(), *args)
+                    print(f"[rgb-csg] torch.compile 版自檢：值 {float(out):.6f} vs 一般寫法 {float(ref):.6f}（差 {abs(float(out) - float(ref)):.2e}）", flush=True)
+                return out
+            except Exception as ex:
+                print(f"⚠⚠ [rgb-csg] torch.compile 失敗（{type(ex).__name__}: {str(ex)[:120]}）=> 退回一般寫法", flush=True)
+                self._csg_fn = self._csg_eager
+        return self._csg_eager(pred, gt, *args)
+
+    def _csg_install(self, step):
+        c = self.config
+        if float(getattr(c, "rgb_l2_weight", 0.0) or 0.0) > 0:
+            raise ValueError("rgb_csg 取代 L1＋L2：要配 rgb_l2_weight 0（arm 元件 csg 會自動關）")
+        if float(getattr(c, "rgb_huber_delta", 0.0) or 0.0) > 0:
+            raise ValueError("rgb_csg 跟 rgb_huber_delta 不能同開")
+        self._csg_fn = self._csg_eager
+        how = "一般寫法"
+        if bool(getattr(c, "rgb_csg_compile", True)):
+            try:
+                self._csg_fn = torch.compile(self._csg_eager)
+                how = "torch.compile（第一次呼叫時編譯）"
+            except Exception as ex:
+                how = f"一般寫法（torch.compile 不能用：{type(ex).__name__}）"
+        self.rgb_diff_loss_fn = self._csg_loss
+        b, e, g, t = float(c.rgb_csg_beta), float(c.rgb_csg_eps), float(c.rgb_csg_gamma), float(c.rgb_csg_tau)
+        d = lambda u: 1 + b / (2 * (u + e * e) ** 0.5) + 2 * g * u / (1 + (u / t) ** 2) ** 2
+        print(f"[rgb-csg] ✅ 首次觸發 step={step}：像素顏色項 L1＋L2 => CSG（β {b:g}、ε {e:g}、γ {g:g}、τ {t:g}；{how}）｜"
+              f"推力（未乘 0.8）u=0.005 {d(0.005):.3f}、0.0185 {d(0.0185):.3f}、0.0515 {d(0.0515):.3f}、0.1035 {d(0.1035):.3f}、0.3 {d(0.3):.3f}", flush=True)
+
     def _huber_update(self, pl_module, step):
         """★ 12-05 Huber：第一次把 rgb_diff_loss_fn 換成 smooth_l1；每步依進度更新 δ。"""
         c = self.config
@@ -1315,6 +1368,9 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
         self._bm_cur = None
         if float(getattr(self.config, "rgb_huber_delta", 0.0) or 0.0) > 0:
             self._huber_update(pl_module, step)
+        if bool(getattr(self.config, "rgb_csg", False)) and not getattr(self, "_csg_on", False):
+            self._csg_on = True
+            self._csg_install(step)
         if getattr(self.config, "block_mask_dir", ""):
             batch, outputs = self._block_mask_apply(pl_module, step, batch, outputs)
         if getattr(self, "_vrs_cur", None) is not None:
