@@ -28,7 +28,7 @@ if [ -n "${MILL19_INIT_CAPAVG:-}" ]; then
   fi
 fi
 # ★ 11-23 臂裡有 shb<k>（新底 10 的 SH 低維參數化）=> 用這個場景自己的全場景共用基底（tools/sh_basis_global.py，不訓練；沒有才產生）
-if [[ "+$ARM+" =~ \+shb[0-9]+\+ ]]; then
+if [[ "+$ARM+" =~ \+shb([0-9]+|a)\+ ]]; then   # ★ 12-05 shba（自動選維數）也要這個場景自己的基底
   SHB=$DS/sh_basis_global.npz; export CITYGS_SH_BASIS=$SHB
   if [ ! -f "$SHB" ] && [ "$ONLY" != eval ]; then
     echo "[mill19] 產生全場景 SH 基底 $SHB"

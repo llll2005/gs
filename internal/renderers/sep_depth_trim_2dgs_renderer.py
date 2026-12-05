@@ -100,6 +100,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             behind_price_decay: float = 0.5,
             behind_price_flat: float = 0.0,
             trim_hidden: bool = False,
+            trim_unseen: bool = False,
             alpha_max_999: bool = False,
             alpha_max_one: bool = False,
             opacity_gain: float = 1.0,
@@ -282,6 +283,12 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #       剪掉 F >= trim_hidden_min_views 且 C＝0 的（不補位 => 顆數下降）；(3) density 的合併排除 F > 0 且 C＝0 的（該剪不該併）。
         #   固定 10% 的 V/C trim 照舊（增生期汰舊換新，速度配方的一部分）；這是加一條「未達標就刪」，不是取代。
         self.trim_hidden = trim_hidden
+        # ★ 2026-12-05 trim_unseen（使用者「C 現在加」：刪掉沒被看到的顆粒）：V/C trim 對「這個窗口沒被看到」的顆粒一律不剪（score＝inf），
+        #   於是完全不在任何訓練相機畫面內的顆粒（Mill-19 外圍浮塊 80% 在相機上方、看得到的訓練相機中位 0，11-22）永遠留著。
+        #   開了之後：另記長窗口 U＝這顆在畫面內（radii > 0）或有覆蓋（C > 0）的次數，不隨 V/C 窗口歸零；
+        #   每次 running trim 時，若 U 窗口已走滿一個 epoch（視角數 >= 訓練相機數），刪掉 U＝0 的顆粒，U 歸零重算。
+        #   新生（增生接在尾端）與搬家的顆粒 U 先記 1（剛出生、還沒機會被看到的不刪）。關＝逐位元不變。
+        self.trim_unseen = trim_unseen
         # ★ 2026-11-07 alpha_max_999（使用者「能讓 alpha 最大值＝1 嗎」）：光柵器的 alpha 上限 0.99 => 0.999（gsplat 的值；不能是 1，backward 要除 1−α）。
         #   0.99 時一層不透明面元後面的下一層剛好沒到飽和門檻 => 被混合、拿 1% 貢獻與梯度；0.999 => 不再被算到（C＝0）=> trim_hidden 抓得到。
         #   所有渲染（訓練、評估、record）都用同一個上限；設定存在 ckpt 裡，評估工具載入時自動沿用。
@@ -804,7 +811,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             # 光柵器未重編（沒有 return_tiles 欄位）時回傳 3 個 => 相容解包
             if len(output) == 6:
                 rendered_image, radii, allmap, tiles, _ta, _cn = output
-                self._acc_add(pc, _ta, _cn, radii if getattr(self, "trim_hidden", False) else None)
+                self._acc_add(pc, _ta, _cn, radii if (getattr(self, "trim_hidden", False) or getattr(self, "trim_unseen", False)) else None)
             elif len(output) == 4:
                 rendered_image, radii, allmap, tiles = output
             else:
@@ -1057,8 +1064,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
             dt = torch.bool if k == "off" else torch.float32
             if t is None:
                 st[k] = torch.zeros(n, dtype=dt, device=pc.get_xyz.device)
-            elif t.shape[0] < n:          # MCMC 新增的顆粒接在尾端 => 補 0
-                st[k] = torch.cat([t, torch.zeros(n - t.shape[0], dtype=dt, device=t.device)])
+            elif t.shape[0] < n:          # MCMC 新增的顆粒接在尾端 => 補 0（★ 12-05 U 補 1：剛出生的先當看過，下一個窗口才判）
+                st[k] = torch.cat([t, (torch.ones if k == "U" else torch.zeros)(n - t.shape[0], dtype=dt, device=t.device)])
             elif t.shape[0] > n:          # 不該發生（剪枝已同步）；保險起見整個重設
                 st[k] = torch.zeros(n, dtype=dt, device=pc.get_xyz.device)
         return st
@@ -1073,10 +1080,15 @@ class SepDepthTrim2DGSRenderer(Renderer):
             st = self._trim_state(pc)
             st["V"] += ta.float()
             st["C"] += cn.float()
-            if radii is not None:                                   # trim_hidden：在畫面內的次數（被擋也算）
+            if radii is not None and getattr(self, "trim_hidden", False):   # trim_hidden：在畫面內的次數（被擋也算）
                 Ft = self._trim_state(pc, ("F",))["F"]
                 if radii.shape[0] == Ft.shape[0]:
                     Ft += (radii > 0).float()
+            if radii is not None and getattr(self, "trim_unseen", False):   # ★ 12-05 trim_unseen：長窗口「有被看到」的次數
+                Ut = self._trim_state(pc, ("U",))["U"]
+                if radii.shape[0] == Ut.shape[0]:
+                    Ut += ((radii > 0) | (cn > 0)).float()
+                    st["u_views"] = int(st.get("u_views", 0)) + 1
             if float(getattr(self, "trim_protect_vc", -1.0) or -1.0) > 0:
                 mt = self._trim_state(pc, ("M",))["M"]
                 torch.maximum(mt, torch.where(cn > 0, ta.float() / cn.float().clamp_min(1.0), torch.zeros_like(mt)), out=mt)
@@ -1121,6 +1133,34 @@ class SepDepthTrim2DGSRenderer(Renderer):
         pc._trim_state["views"] = 0
         torch.cuda.empty_cache()
 
+    def _unseen_prune(self, step, module):
+        """★ 12-05 trim_unseen：U 窗口走滿一個 epoch（視角數 >= 訓練相機數）=> 刪 U＝0（整個窗口完全沒被看到）的顆粒，U 歸零。"""
+        pc = module.gaussian_model
+        st = self._trim_state(pc, ("U",))
+        uv = int(st.get("u_views", 0))
+        try:
+            ncam = len(module.trainer.datamodule.dataparser_outputs.train_set)
+        except Exception:
+            ncam = 0
+        if ncam <= 0 or uv < ncam:
+            if not getattr(self, "_unseen_wait_announced", False):
+                self._unseen_wait_announced = True
+                print(f"[trim-unseen] step {step}：窗口 {uv} 個視角 < 訓練相機 {ncam} 台 => 這次先不判（要走滿一個 epoch）", flush=True)
+            return
+        U = st["U"]
+        N = U.shape[0]
+        dead = U == 0
+        n_d = int(dead.sum())
+        n_op = int((dead & (pc.get_opacities().squeeze(-1).detach() > 0.5)).sum())
+        if n_d:
+            module.density_controller._prune_points(dead, pc, module.gaussian_optimizers)
+        n = pc.get_xyz.shape[0]
+        pc._trim_state["U"] = torch.zeros(n, device=pc.get_xyz.device)
+        pc._trim_state["u_views"] = 0
+        print(f"[trim-unseen] {'✅ 首次觸發 ' if not getattr(self, '_unseen_announced', False) else ''}step {step}：窗口 {uv} 個視角（訓練相機 {ncam} 台）"
+              f"｜整個窗口都沒被看到 => 刪 {n_d:,}／{N:,} 顆（其中 o > 0.5：{n_op:,}）｜剩 {n:,}", flush=True)
+        self._unseen_announced = True
+
     @torch.no_grad()
     def _sh_white_project(self, module):
         """★ 11-29 sh_white_rank1：高階係數換成三個色版的平均（投影到秩 1、色調白的子空間）。"""
@@ -1138,6 +1178,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
     def _running_trim(self, step, module, until):
         """取代週期 trim：用訓練中累加的 V／C（不掃相機）。回傳 True＝已處理。"""
         pc = module.gaussian_model
+        if getattr(self, "trim_unseen", False):
+            self._unseen_prune(step, module)
         if getattr(self, "vis_snapshot", False):
             self._vis_snap(pc, step)                 # 剪之前存（快照跟著剪枝同步）
         st = self._trim_state(pc, ("V", "C"))

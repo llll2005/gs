@@ -3066,6 +3066,9 @@ class MCMC2DGSDensityControllerImpl(MCMCDensityControllerImpl):
             t = getattr(self, k, None)
             if t is not None and t.shape[0] == dead_mask.shape[0]:
                 t[dead_mask] = 0
+        _st = getattr(gaussian_model, "_trim_state", None)               # ★ 12-05 trim_unseen：搬家的＝剛出生 => 先當看過（U＝1），下一個窗口才判
+        if _st is not None and "U" in _st and _st["U"].shape[0] == dead_mask.shape[0]:
+            _st["U"][dead_mask] = 1.0
         if getattr(self, "_v5_free", None) is not None and self._v5_free.shape[0] == dead_mask.shape[0] and bool(dead_mask.any()):
             self._v5_inherit(dead_mask.nonzero(as_tuple=True)[0], getattr(self, "_last_parent_idx", None))   # ★ 11-15 v5
         t = getattr(self, "_pxf_log", None); par = getattr(self, "_last_parent_idx", None)   # px_floor：搬家的＝母點旁邊 => 繼承母點的下限

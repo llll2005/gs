@@ -89,7 +89,7 @@ parse() {
     else
       case "$t" in
         lowres|lres2|lres3|geo50|coarse|coarse5|sbox|pbw|densenf|densepl|densepl2|densedo|densedf|densepl2nd|denserg|pcs|pcsf|sea3d|sea3dg|sea3dh|sea3df|sea3dx|sea3dw|sea3dv|sea3du|sea3dt|seaback|seabackg|seabackh|seabackf|seabackx|seabackw|seabackv|seabacku|seabackt|seafl|seafl2|seaflb|seaflbl|seafront|seanop|np16|lr050|mvu|mvugrow|mvugnd|tri|trihf|trist|trigate|tribh|hfd|vcb|sbp|bpf|dense|sni|trimask|cmflat|r2|r2free|r2ent0|r2w|r2wl) XT+=("$t") ;;
-        nogate|nohf|noip|nonm|nonp|nomg|nol2|nopx|nohp|mge1|log0|geo8|capfc|mgtrim|mgl2|mgtex|mgrel|mgline|mgpx|fp16|cskip|pxdel|pxabs|pxdelf|pxabsf|nodo|seafl3|notrim|vccx|vcvm|cadr|vwa|mgvc|vcva|srres|capres|lrhold|nob|entsg|tex|rmv|rmvr|rkvr|isgc|isg|a999|a1|thid|capland0|shw|cab|caa|nodist|noent|sh1|capmono|maskmono|seacapa) XT+=("$t") ;;
+        nogate|nohf|noip|nonm|nonp|nomg|nol2|nopx|nohp|mge1|log0|geo8|capfc|mgtrim|mgl2|mgtex|mgrel|mgline|mgpx|fp16|cskip|pxdel|pxabs|pxdelf|pxabsf|nodo|seafl3|notrim|vccx|vcvm|cadr|vwa|mgvc|vcva|srres|capres|lrhold|nob|entsg|tex|rmv|rmvr|rkvr|isgc|isg|a999|a1|thid|capland0|shw|cab|caa|nodist|noent|sh1|capmono|maskmono|seacapa|unseen) XT+=("$t") ;;
         vpcr[0-9]*) [[ $t =~ ^vpcr[0-9]+$ ]] || { echo "⛔ 寫法：vpcr<k>（每次增生事件把最新 V/C 最低的 k% 搬走）"; return 2; }; XT+=("$t") ;;
         noev[0-9]*|sink[0-9]*) [[ $t =~ ^(noev|sink)[0-9]+$ ]] || { echo "⛔ 寫法：noev<k>／sink<p>"; return 2; }; XT+=("$t") ;;
         sinkh[0-9]*) [[ $t =~ ^sinkh[0-9]+$ ]] || { echo "⛔ 寫法：sinkh<H>"; return 2; }; XT+=("$t") ;;
@@ -141,7 +141,7 @@ parse() {
       dense) LBL+="稠密初始化" ;; sni) LBL+="SfM法向起點" ;; trimask) LBL+="校正深度遮罩" ;; cmflat) LBL+="上限只罰躺平" ;; r2) LBL+="兩輪" ;; r2c*) LBL+="第一輪名額${t#r2c}" ;;
       r2s*) LBL+="S1佔${t#r2s}" ;; r2free) LBL+="不限出身" ;; r2ent0) LBL+="第二輪熵關" ;; r2w) LBL+="只留窗口不開第二輪" ;; r2wl) LBL+="只關第二輪增生留後段弱熵" ;;
       nogate) LBL+="拿掉閘門" ;; nohf) LBL+="拿掉補洞" ;; noip) LBL+="拿掉面內增生" ;; nonm) LBL+="拿掉法向" ;; nonp) LBL+="拿掉鄰域平面" ;;
-      nomg) LBL+="拿掉合併" ;; nol2) LBL+="拿掉L2" ;; nopx) LBL+="拿掉點精靈下限" ;; nohp) LBL+="拿掉刪死顆粒" ;; mge1) LBL+="合併只併誤差0.1" ;; log0) LBL+="不記log" ;; geo8) LBL+="dist每8步" ;; capfc) LBL+="只補前面" ;; mgtrim) LBL+="合併配對只刪不併" ;; mgl2) LBL+="合併L2不透明度" ;; mgtex) LBL+="合併只在平滑區" ;; mgrel) LBL+="合併名額交給搬家" ;; mgline) LBL+="線狀合併" ;; mgpx) LBL+="合併像素門檻" ;; fp16) LBL+="完整路徑每16步" ;; cskip) LBL+="C區不跑" ;; notrim) LBL+="拿掉V/C剪枝" ;; vccx) LBL+="V/C成本只算實際評估配對" ;; vcvm) LBL+="V/C價值只算計分像素" ;; cadr) LBL+="依最新成本往便宜處增生" ;; vwa) LBL+="視角依塊內計分比例加權" ;; srres) LBL+="尺度正則隨解析度平方" ;; capres) LBL+="cap隨解析度分段放" ;; lrhold) LBL+="位置lr保持到全解析度" ;; nob) LBL+="B區當不計分(Mega-NeRF/HUG式)" ;; tex) LBL+="面內亮度漸變" ;; rmv) LBL+="trim判準移除影響R除以C" ;; rmvr) LBL+="trim判準只看移除影響R" ;; rkvr) LBL+="trim判準VC與移除影響名次平均" ;; isgc) LBL+="視角不偏重要性抽樣含成本" ;; isg) LBL+="視角不偏重要性抽樣" ;; a999) LBL+="alpha上限0.999" ;; thid) LBL+="剪畫面內沒被算到的" ;; capland0) LBL+="拿掉陸地深度上限只留海面" ;; shw) LBL+="SH視角項秩1白色" ;; a1) LBL+="alpha上限1" ;; cab) LBL+="C區當B要求透明" ;; nodist) LBL+="拿掉深度失真Ldist" ;; noent) LBL+="拿掉二元熵" ;; sh1) LBL+="高階SH每步更新" ;; capmono) LBL+="深度上限改用單目深度" ;; maskmono) LBL+="塊外遮罩改用單目深度判" ;; seacapa) LBL+="解析海面上限" ;; caa) LBL+="C區當A照常計分" ;; entsg) LBL+="二元熵一開始就雙向(SuGaR式)" ;; mgvc) LBL+="合併優先低V/C" ;; vcva) LBL+="V/C價值只算A區" ;; vpcr*) LBL+="搬走V/C最低${t#vpcr}%" ;; pxdel) LBL+="點精靈刪除" ;; pxabs) LBL+="點精靈吸收" ;; pxdelf) LBL+="點精靈全解析度才刪" ;; pxabsf) LBL+="點精靈全解析度才吸收" ;; noev*) LBL+="不准往上每${t#noev}步投票" ;; sinkh*) LBL+="只沉離下方${t#sinkh}px以上" ;; sink*) LBL+="沒證據往下沉${t#sink}px" ;; v4f) LBL+="v4只投浮塊票" ;; v5) LBL+="v5每步累積浮塊票" ;; v5e*) LBL+="v5每${t#v5e}步累積浮塊票" ;; v5s*) LBL+="v5軟化k${t#v5s}" ;; ncs*) LBL+="無約束往下沉${t#ncs}px" ;; rs[0-9]) LBL+="校正深度斜率級放寬到${t#rs}" ;; dsf) LBL+="閘門SfM備援" ;; esac
+      nomg) LBL+="拿掉合併" ;; nol2) LBL+="拿掉L2" ;; nopx) LBL+="拿掉點精靈下限" ;; nohp) LBL+="拿掉刪死顆粒" ;; mge1) LBL+="合併只併誤差0.1" ;; log0) LBL+="不記log" ;; geo8) LBL+="dist每8步" ;; capfc) LBL+="只補前面" ;; mgtrim) LBL+="合併配對只刪不併" ;; mgl2) LBL+="合併L2不透明度" ;; mgtex) LBL+="合併只在平滑區" ;; mgrel) LBL+="合併名額交給搬家" ;; mgline) LBL+="線狀合併" ;; mgpx) LBL+="合併像素門檻" ;; fp16) LBL+="完整路徑每16步" ;; cskip) LBL+="C區不跑" ;; notrim) LBL+="拿掉V/C剪枝" ;; vccx) LBL+="V/C成本只算實際評估配對" ;; vcvm) LBL+="V/C價值只算計分像素" ;; cadr) LBL+="依最新成本往便宜處增生" ;; vwa) LBL+="視角依塊內計分比例加權" ;; srres) LBL+="尺度正則隨解析度平方" ;; capres) LBL+="cap隨解析度分段放" ;; lrhold) LBL+="位置lr保持到全解析度" ;; nob) LBL+="B區當不計分(Mega-NeRF/HUG式)" ;; tex) LBL+="面內亮度漸變" ;; rmv) LBL+="trim判準移除影響R除以C" ;; rmvr) LBL+="trim判準只看移除影響R" ;; rkvr) LBL+="trim判準VC與移除影響名次平均" ;; isgc) LBL+="視角不偏重要性抽樣含成本" ;; isg) LBL+="視角不偏重要性抽樣" ;; a999) LBL+="alpha上限0.999" ;; thid) LBL+="剪畫面內沒被算到的" ;; capland0) LBL+="拿掉陸地深度上限只留海面" ;; shw) LBL+="SH視角項秩1白色" ;; a1) LBL+="alpha上限1" ;; cab) LBL+="C區當B要求透明" ;; nodist) LBL+="拿掉深度失真Ldist" ;; noent) LBL+="拿掉二元熵" ;; sh1) LBL+="高階SH每步更新" ;; capmono) LBL+="深度上限改用單目深度" ;; maskmono) LBL+="塊外遮罩改用單目深度判" ;; seacapa) LBL+="解析海面上限" ;; unseen) LBL+="刪掉整個epoch沒被看到的" ;; caa) LBL+="C區當A照常計分" ;; entsg) LBL+="二元熵一開始就雙向(SuGaR式)" ;; mgvc) LBL+="合併優先低V/C" ;; vcva) LBL+="V/C價值只算A區" ;; vpcr*) LBL+="搬走V/C最低${t#vpcr}%" ;; pxdel) LBL+="點精靈刪除" ;; pxabs) LBL+="點精靈吸收" ;; pxdelf) LBL+="點精靈全解析度才刪" ;; pxabsf) LBL+="點精靈全解析度才吸收" ;; noev*) LBL+="不准往上每${t#noev}步投票" ;; sinkh*) LBL+="只沉離下方${t#sinkh}px以上" ;; sink*) LBL+="沒證據往下沉${t#sink}px" ;; v4f) LBL+="v4只投浮塊票" ;; v5) LBL+="v5每步累積浮塊票" ;; v5e*) LBL+="v5每${t#v5e}步累積浮塊票" ;; v5s*) LBL+="v5軟化k${t#v5s}" ;; ncs*) LBL+="無約束往下沉${t#ncs}px" ;; rs[0-9]) LBL+="校正深度斜率級放寬到${t#rs}" ;; dsf) LBL+="閘門SfM備援" ;; esac
   done
 }
 
@@ -174,6 +174,14 @@ if [ "$1" = eval ]; then
 fi
 
 B=$1; ARM=${2:?臂}
+# ★ 12-05 shba＝自動選 SH 維數（tools/sh_auto_k.py，累積能量 >= 97.5%）：換成對應的 shb<k> 再解析（MatrixCity => shb8、Mill-19 => shb10）
+if [[ "+$ARM+" =~ \+shba\+ ]]; then
+  _SB=${CITYGS_SH_BASIS:-}; [ -z "$_SB" ] && [ -z "${CITYGS_DATA:-}" ] && _SB=configs/sh_basis_matrixcity_aerial.npz
+  [ -f "$_SB" ] || { echo "⛔ shba 找不到 SH 基底檔（CITYGS_SH_BASIS=$_SB）"; exit 2; }
+  _SK=$(python3 tools/sh_auto_k.py "$_SB" 0.975) || exit 2
+  ARM=$(echo "+$ARM+" | sed "s/+shba+/+shb$_SK+/; s/^+//; s/+\$//")
+  echo "[shba] 自動選 SH 維數：$_SB => shb$_SK（累積能量 >= 97.5%）"
+fi
 parse "$ARM" || exit 2
 ST=$((S * 1000))
 XA=(--model.density.init_args.densify_until_iter $((ST * G / 100))
@@ -488,6 +496,7 @@ for t in "${XT[@]:-}"; do
     og[0-9]*) XA+=(--model.renderer.init_args.opacity_gain "$(awk -v k="${t#og}" 'BEGIN{printf "%g", k/10}')") ;;
     # ★ 11-29 SH 方向：視角項＝共用方向函數 x 白色（每步投影到色版平均；只驗畫質）
     shw) XA+=(--model.renderer.init_args.sh_white_rank1 true) ;;
+    unseen) XA+=(--model.renderer.init_args.trim_unseen true) ;;   # ★ 12-05 刪掉整個 epoch 都沒被看到的顆粒（renderer trim_unseen）
     thid) XA+=(--model.renderer.init_args.trim_hidden true) ;;
     capland0) [[ " ${XT[*]} " =~ \ tricap ]] || { echo "⛔ capland0 要和 tricap 一起（海面平面上限借同一套機制）"; exit 2; }; XA+=(--model.metric.init_args.depth_cap_land_off true) ;;
     # ★ 11-29 方向 1：trim 從總步數 k% 才開始（tfr25＝跳過 0.35 倍那段：那段量的 V/C 與全解析度最低 10% 只重疊 55%）
