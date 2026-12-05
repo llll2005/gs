@@ -178,7 +178,8 @@ B=$1; ARM=${2:?臂}
 if [[ "+$ARM+" =~ \+shba\+ ]]; then
   _SB=${CITYGS_SH_BASIS:-}; [ -z "$_SB" ] && [ -z "${CITYGS_DATA:-}" ] && _SB=configs/sh_basis_matrixcity_aerial.npz
   [ -f "$_SB" ] || { echo "⛔ shba 找不到 SH 基底檔（CITYGS_SH_BASIS=$_SB）"; exit 2; }
-  _SK=$(python3 tools/sh_auto_k.py "$_SB" 0.975) || exit 2
+  _SK=$(python3 tools/sh_auto_k.py "$_SB" 0.975 2>/dev/null || conda run -n gspl --no-capture-output python tools/sh_auto_k.py "$_SB" 0.975 2>/dev/null | tail -1)
+  [[ "$_SK" =~ ^[0-9]+$ ]] || { echo "⛔ shba 算不出維數（$_SB）"; exit 2; }
   ARM=$(echo "+$ARM+" | sed "s/+shba+/+shb$_SK+/; s/^+//; s/+\$//")
   echo "[shba] 自動選 SH 維數：$_SB => shb$_SK（累積能量 >= 97.5%）"
 fi
