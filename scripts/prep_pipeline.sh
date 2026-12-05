@@ -54,7 +54,8 @@ s5 () {
 s6 () { seq 0 15 | xargs -P "$J" -I{} $PY tools/block_mask44.py --data "$DST" --blocks {} --depth_dir estimated_depths_tri --depth_raw --out "$DST/block_masks44_tri"; }
 JS=${PREP_SEA_J:-4}   # 海面物件每塊要載整塊的影像與深度 => 平行數另外設（預設 4）
 s8 () { seq 0 15 | xargs -P "$JS" -I{} $PY tools/make_sea_object.py "$DST" --blocks {} --grow --out sea_object_v2; }   # ★ 11-29 v2 只給水體算高度 => 不寫遮罩
-s10 () { seq 0 15 | xargs -P "$JS" -I{} $PY tools/make_sea_object.py "$DST" --blocks {} --masks --grow --gap --gap2 --gap3 --water_bodies "$DST/water_bodies.npz" --far_levels 6 --out sea_object_v9; }
+SEAMASK=--masks; [ "${PREP_SEA_MASKS:-1}" = 0 ] && SEAMASK=""   # ★ 12-05 PREP_SEA_MASKS=0：不寫逐張海面上限檔 cap_b<b>/（訓練改用 +seacapa 解析計算）
+s10 () { seq 0 15 | xargs -P "$JS" -I{} $PY tools/make_sea_object.py "$DST" --blocks {} $SEAMASK --grow --gap --gap2 --gap3 --water_bodies "$DST/water_bodies.npz" --far_levels 6 --out sea_object_v9; }
 if [ "${PREP_NODO:-0}" = 1 ]; then DO=""; SID=sfmfill_tri44sea9nd_crop; else DO="--drop_outliers"; SID=sfmfill_tri44sea9_crop; fi
 s11 () { seq 0 15 | xargs -P "$J" -I{} $PY tools/make_tri_dense_init.py "$DST" --blocks {} --seed_per_block --drop_fill --plane_dir estimated_depths_plane --plane_sep $DO --sea_object sea_object_v9 --out "$SID"; }
 T0=$(date +%s)

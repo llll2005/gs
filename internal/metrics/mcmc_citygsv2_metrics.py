@@ -289,6 +289,10 @@ class MCMCCityGSV2Metrics(CityGSV2Metrics):
     （產生器只放在校正深度不可靠／沒有的像素），一樣乘塊外遮罩（只留 A）、上限＝平面深度 x (1+margin)。""＝關（與之前逐位元相同）。
     前提（`tools/probe/plane_extrap_1117.py`，GT 深度）：海面區內誤差中位 0.6～1.8%、會誤罰非海面的像素約 0%；立面塔頂外推誤差中位 0.8～1.5%。"""
     depth_cap_plane_kinds: str = "sea"
+    depth_cap_plane_obj: str = ""
+    """★ 2026-12-05 解析海面上限（使用者「那就作吧」；`internal/utils/sea_cap_analytic.py`）：給海面物件 `sea_object_v9/block_<b>.npz`
+    => 海面上限圖改成訓練時在 GPU 上直接算（同 make_sea_object.py --masks 的算式），不讀 `depth_cap_plane_dir` 的逐張檔。
+    有給它時 depth_cap_plane_dir 不用給（給了也不讀）；種類固定只有海面（2）。""＝關（原行為）。"""
     sea_front_reg: float = 0.0
     """★ 2026-11-17 規格 6 §4 seafront：窄遮罩（該張影像自己的海面區 ∧ 共識平面有交點；`make_sea_object.py` 的 cap_b<b>/<影像名>_n.png）的像素上，
     渲染深度（surf_depth）比共識平面深度（同目錄 <影像名>.npy 的逆深度）淺超過 sea_front_margin 就罰：w·k·mean relu(1/(1+f) − z_render/z_平面)，
@@ -752,6 +756,7 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
         name, gt = batch[1][0], batch[1][1]
         hw = tuple(gt.shape[-2:])
         g = inv.reshape(inv.shape[-2:]).to(gt.device).float()
+        g_native = g                                          # ★ 12-05 解析海面上限要用原解析度的先驗（與原本的逐張檔同解析度）
         if tuple(g.shape) != hw:
             g = torch.nn.functional.interpolate(g[None, None], size=hw, mode="nearest")[0, 0]
         cap = torch.where(g > 1e-6, g / (1.0 + float(c.depth_cap_margin)), torch.zeros_like(g))
@@ -763,7 +768,9 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
             cap = self._cap_mask_apply(cap, name, hw, step)
         if bool(getattr(c, "depth_cap_land_off", False)):
             cap = torch.zeros_like(cap)                       # ★ 11-29 只留海面平面上限（平面只補 cap == 0 的像素）
-        if getattr(c, "depth_cap_plane_dir", ""):
+        if getattr(c, "depth_cap_plane_obj", ""):
+            cap = self._cap_plane_apply(cap, name, hw, gt.device, step, ent=self._sea_cap_analytic(batch[0], g_native))
+        elif getattr(c, "depth_cap_plane_dir", ""):
             cap = self._cap_plane_apply(cap, name, hw, gt.device, step)
         cap = cap.contiguous()
         self._cap_map_cur = cap
@@ -884,9 +891,20 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
         threading.Thread(target=_run, daemon=True, name="cap_plane_preload").start()
         print(f"[cap-plane] 背景預讀開始：{len(keys):,} 張（{d}）", flush=True)
 
-    def _cap_plane_apply(self, cap, name, hw, device, step):
+    def _sea_cap_analytic(self, cam, inv_native):
+        """★ 12-05 解析海面上限（config.depth_cap_plane_obj）：回傳與 `_cap_plane_load` 同格式的 (逆深度 float16, 種類 uint8)，在 GPU 上算、不讀檔。"""
+        an = getattr(self, "_sea_an", None)
+        if an is None:
+            from internal.utils.sea_cap_analytic import SeaCapAnalytic
+            an = self._sea_an = SeaCapAnalytic(str(self.config.depth_cap_plane_obj), margin=0.01)
+            print(f"[sea-cap-analytic] ✅ 海面上限改用解析計算：{an.path}｜海面格 {len(an.keys):,}、遠海層 {[L for L, _ in an.far]}、"
+                  f"格邊長 {an.g:.5f}（不讀 cap_b<b>/ 逐張檔）", flush=True)
+        return an.compute(cam.R, cam.T, cam.fx, cam.fy, cam.cx, cam.cy, cam.width, cam.height, inv_native)
+
+    def _cap_plane_apply(self, cap, name, hw, device, step, ent=None):
         """★ 11-17 平面上限（config.depth_cap_plane_dir／_kinds）：還沒有上限（cap == 0）、平面有外推深度、種類允許、塊內計分（A）的像素
-        => 上限＝平面逆深度 / (1+margin)。CPU 快取原解析度（float16 逆深度＋uint8 種類）。缺檔 => 該張不動。可觀測性：本步與累計補上的像素比例。"""
+        => 上限＝平面逆深度 / (1+margin)。CPU 快取原解析度（float16 逆深度＋uint8 種類）。缺檔 => 該張不動。可觀測性：本步與累計補上的像素比例。
+        ★ 12-05 ent 有給（解析海面上限）=> 直接用，不讀檔、不進快取。"""
         import os
         import numpy as np
         from PIL import Image
@@ -895,7 +913,8 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
         miss = self.__dict__.setdefault("_pl_miss", set())
         acc = self.__dict__.setdefault("_pl_acc", [0.0, 0.0, 0.0])      # [像素, 補上的立面, 補上的海面]
         key = os.path.basename(str(name))
-        ent = cache.get(key)
+        if ent is None:
+            ent = cache.get(key)
         if ent is None and key not in miss:
             d = str(c.depth_cap_plane_dir)
             p = os.path.join(d, key + ".npy")
