@@ -3061,14 +3061,20 @@ class MCMC2DGSDensityControllerImpl(MCMCDensityControllerImpl):
     def relocate_gs(self, gaussian_model, optimizers, dead_mask) -> None:
         dead_mask = self._anchor_exclude(dead_mask, gaussian_model)
         self._anchor_fate(dead_mask, "搬家")                          # 追蹤模式才會有（鎖定模式錨點已被排除）
+        # ★ 12-05 晚 trim_unseen 真正的 bug：父類 relocate 把 `_trim_state` 每個鍵的「搬家的」與「宿主」槽位都歸零（V／C 該這樣），
+        #   U 也被歸零 => 宿主（活著、被看到的、依 o 抽 => 多半 o > 0.5）在同一步的 unseen 檢查被當成「整個窗口沒被看到」刪掉。
+        #   3000／6000／9000 步（大批搬家＋unseen 檢查同一步）刪掉的顆數＝搬家比例 x N（1.4% x 1.33M ≈ 1.8 萬），Morton 補 1 修不到。
+        #   => 先存 U，父類做完後整條還原（宿主保留原本的計數），搬家的設 1（剛出生，下一個窗口才判）。
+        _st = getattr(gaussian_model, "_trim_state", None)
+        _u0 = _st["U"].clone() if (_st is not None and "U" in _st and _st["U"].shape[0] == dead_mask.shape[0]) else None
         super().relocate_gs(gaussian_model, optimizers, dead_mask)
         for k in ("_occ_n", "_see_n", "_sfm_under"):                   # 搬家的＝新位置 => 遮擋計數重來、地下票作廢（等下次投票）
             t = getattr(self, k, None)
             if t is not None and t.shape[0] == dead_mask.shape[0]:
                 t[dead_mask] = 0
-        _st = getattr(gaussian_model, "_trim_state", None)               # ★ 12-05 trim_unseen：搬家的＝剛出生 => 先當看過（U＝1），下一個窗口才判
-        if _st is not None and "U" in _st and _st["U"].shape[0] == dead_mask.shape[0]:
-            _st["U"][dead_mask] = 1.0
+        if _u0 is not None and "U" in _st and _st["U"].shape[0] == _u0.shape[0]:
+            _u0[dead_mask] = 1.0
+            _st["U"] = _u0
         if getattr(self, "_v5_free", None) is not None and self._v5_free.shape[0] == dead_mask.shape[0] and bool(dead_mask.any()):
             self._v5_inherit(dead_mask.nonzero(as_tuple=True)[0], getattr(self, "_last_parent_idx", None))   # ★ 11-15 v5
         t = getattr(self, "_pxf_log", None); par = getattr(self, "_last_parent_idx", None)   # px_floor：搬家的＝母點旁邊 => 繼承母點的下限
