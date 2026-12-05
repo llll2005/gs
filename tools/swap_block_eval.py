@@ -59,6 +59,7 @@ def main():
     ap.add_argument("--cat", action="store_true", help="★ 11-28 幾何區域再依物件類別（地面／海面／屋頂／立面／其他，用基準合併模型的渲染法線＋世界高度分）與高度帶分開算 PSNR")
     ap.add_argument("--delta_ref", default=None, help="★ 11-28 類別表的 Δ 對哪個變體（名稱；預設＝基準原樣）")
     ap.add_argument("--perframe_json", default="", help="★ 11-28 存逐幀（整張 PSNR、幾何區域 PSNR、各類別 se/像素數）到這個 JSON")
+    ap.add_argument("--resid_q", action="store_true", help="★ 12-05 晚（需要 --cat）：各類別每個顏色通道的誤差 |渲染 − GT| 分位數（50/80/90/95/99%）、落在 δ 候選以下的比例、|e|>0.2 佔 Σe² 的比例（Huber 的 δ 要設多小）")
     ap.add_argument("--load_cpu", action="store_true", help="★ 11-15 合併模型與候選先在 CPU 載入（本機 6 GB 卡＋viewer：整個合併模型一次搬上 GPU 會 OOM）；每個變體組好才上 GPU，結果相同")
     a = ap.parse_args()
     from internal.utils.gaussian_model_loader import GaussianModelLoader
@@ -173,6 +174,7 @@ def main():
     tdist = {}
     regeo = {}
     rbin = {}
+    rq, rq2 = {}, {}   # ★ 12-05 晚 --resid_q：變體 -> [類別 5＋整個幾何區域, 2000 格] 的元素數／Σe²
     rcat = {}    # ★ 11-28 --cat：每幀每像素的類別與高度帶（基準合併模型決定，各變體共用）
     racc = {}    # 變體 -> (類別 5＋高度帶 5, [se 總和, 像素數])
     rfr = {}     # 變體 -> {幀名: {...}}（--perframe_json）
@@ -261,6 +263,18 @@ def main():
                 per[i] = (float(-10 * torch.log10(se.mean().clamp_min(1e-12))), float(ssim_fn(out, gt)),
                           float(lp(out.unsqueeze(0), gt.unsqueeze(0))), ft, float(se[m].sum()), int(m.sum()),
                           float(se[mg].sum()), int(mg.sum()))
+                if a.resid_q and a.cat and i in selB:      # ★ 12-05 晚 誤差直方圖（每 0.0005 一格；元素＝每像素每通道，跟 L1／Huber 作用的單位相同）
+                    _ae = (out - gt).abs()
+                    _cc = rcat[i][0].to(dev); _mg = regeo[i].to(dev)
+                    _h = rq.setdefault(vn, torch.zeros(len(CATS) + 1, 2000, dtype=torch.float64, device=dev))
+                    _s2 = rq2.setdefault(vn, torch.zeros(len(CATS) + 1, 2000, dtype=torch.float64, device=dev))
+                    for _k in range(len(CATS) + 1):
+                        _mk = _mg & (_cc == _k) if _k < len(CATS) else _mg
+                        if bool(_mk.any()):
+                            _v = _ae[:, _mk].reshape(-1).float()
+                            _bi = (_v / 0.0005).long().clamp(max=1999)
+                            _h[_k] += torch.bincount(_bi, minlength=2000).double()
+                            _s2[_k] += torch.bincount(_bi, weights=(_v.double() ** 2), minlength=2000)
                 if a.cat and i in selB:
                     cc, hb = rcat[i][0].to(dev), rcat[i][1].to(dev)
                     acc2 = racc.setdefault(vn, np.zeros((len(CATS) + len(HB), 2)))
@@ -329,6 +343,25 @@ def main():
         for vn, _ in variants:
             r = racc[vn]
             print(f"{vn:<26} " + " ".join((f"{ps_(r, k):>6.2f}({ps_(r, k) - ps_(r0, k):+.3f})" if r[k, 1] > 0 else f"{'—':>13}") for k in range(len(cols))))
+    if a.resid_q and rq:
+        print(f"\n=== 誤差 |渲染 − GT| 分布（第 {B} 塊視角、幾何區域；元素＝每像素每通道，色值 0～1；格寬 0.0005）===")
+        _ed = torch.arange(1, 2001, dtype=torch.float64) * 0.0005
+        for vn, _ in variants:
+            if vn not in rq:
+                continue
+            print(f"== {vn}")
+            print(f"  {'類別':<6} {'元素數':>13} {'50%':>7} {'80%':>7} {'90%':>7} {'95%':>7} {'99%':>7} {'平均':>7}  {'<0.025':>7} {'<0.08':>7} {'<0.20':>7}  {'|e|>0.2 佔Σe²':>13}")
+            for _k in range(len(CATS) + 1):
+                h = rq[vn][_k].cpu(); e2 = rq2[vn][_k].cpu(); n = float(h.sum())
+                if n <= 0:
+                    continue
+                cdf = h.cumsum(0) / n
+                qv = [float(_ed[int(torch.searchsorted(cdf, torch.tensor(q, dtype=torch.float64)))]) for q in (0.5, 0.8, 0.9, 0.95, 0.99)]
+                mean = float((h * (_ed - 0.00025)).sum() / n)
+                below = [float(cdf[int(round(t / 0.0005)) - 1]) for t in (0.025, 0.08, 0.20)]
+                big = float(e2[400:].sum() / e2.sum().clamp_min(1e-30))
+                nm = CATS[_k] if _k < len(CATS) else '全部'
+                print(f"  {nm:<6} {int(n):>13,} " + " ".join(f'{x:>7.4f}' for x in qv) + f" {mean:>7.4f}  " + " ".join(f'{100 * x:>6.1f}%' for x in below) + f"  {100 * big:>12.1f}%")
     if a.perframe_json:
         import json
         os.makedirs(os.path.dirname(a.perframe_json) or ".", exist_ok=True)
