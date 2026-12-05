@@ -3479,7 +3479,9 @@ class MCMC2DGSDensityControllerImpl(MCMCDensityControllerImpl):
             if not torch.is_tensor(t) or t.dim() == 0:
                 continue
             if t.shape[0] < n:
-                t = torch.cat([t, torch.zeros((n - t.shape[0],) + tuple(t.shape[1:]), dtype=t.dtype, device=t.device)])
+                # ★ 12-05 trim_unseen 的 U 補 1（剛出生的先當看過；補 0 會讓同一步的 unseen 剪枝把這批新顆粒全刪，b1 檢查抓到 3k／6k／9k 各刪 1.6 萬～3 萬）
+                _pad = torch.ones if k == "U" else torch.zeros
+                t = torch.cat([t, _pad((n - t.shape[0],) + tuple(t.shape[1:]), dtype=t.dtype, device=t.device)])
                 moved.append(f"{k}（補 {n - st[k].shape[0]:,}）")
             elif t.shape[0] > n:
                 del st[k]
