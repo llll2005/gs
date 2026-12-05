@@ -137,7 +137,10 @@ class _RasterizeGaussians(torch.autograd.Function):
                 | (65536 if getattr(raster_settings, "vc_cost_exact", False) else 0)
                 | (131072 if getattr(raster_settings, "vc_value_mask", False) else 0)
                 # ★ 2026-11-29 bit18 = alpha 上限 1（1−1e-6）＋飽和的那一顆混合完才停（backward 旗標 bit13 同步）
-                | (262144 if getattr(raster_settings, "alpha_one", False) else 0)),
+                | (262144 if getattr(raster_settings, "alpha_one", False) else 0)
+                # ★ 2026-12-05 bit19 = 飽和門檻 1e-2；bit20 = 飽和的那一顆混合完才停（alpha 上限不變；放寬門檻時必開，否則不透明面元會整顆被丟掉）
+                | (524288 if getattr(raster_settings, "t_sat_1e2", False) else 0)
+                | (1048576 if getattr(raster_settings, "incl_last", False) else 0)),
             sh_rest,
             # ★ 2026-11-05 逐像素不計分遮罩（uint8 H*W，1＝略過；只在 lean 訓練 forward 生效）；None＝空張量＝不略過
             (getattr(raster_settings, "pix_skip", None) if getattr(raster_settings, "pix_skip", None) is not None
@@ -415,6 +418,8 @@ class GaussianRasterizationSettings(NamedTuple):
     alpha_one : bool = False  # ★ 2026-11-29 alpha 上限 1（1−1e-6）＋飽和的那一顆混合完才停（使用者「要 1 不是 0.999」）
     alpha_999 : bool = False  # ★ 2026-11-07 alpha 上限 0.999（原 0.99）：一層不透明面元後的顆粒不再被混合
     t_sat_1e3 : bool = False  # ★ 2026-11-08 飽和門檻 1e-3（原 1e-4）：像素早一點停
+    t_sat_1e2 : bool = False  # ★ 2026-12-05 飽和門檻 1e-2（Gemini 提案；要配 incl_last）
+    incl_last : bool = False  # ★ 2026-12-05 飽和的那一顆混合完才停（不動 alpha 上限）
     t_sat_1e5 : bool = False  # ★ 2026-11-08 飽和門檻 1e-5（原 1e-4）：像素晚一點停，被蓋住的顆粒也拿得到梯度
     record_T : bool = False  # ★ 2026-11-07 record 模式累加 Σ T 而不是 Σ T*alpha（逐顆可見度）
     train_record_warp : bool = False  # ★ 2026-11-05 訓練中累加 V/C 先在 warp 內加總（覆蓋數逐位元相同、V 只差加總順序）

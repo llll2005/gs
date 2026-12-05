@@ -106,6 +106,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
             opacity_gain: float = 1.0,
             t_sat_1e3: bool = False,
             t_sat_1e5: bool = False,
+            t_sat_1e2: bool = False,
+            t_sat_incl_last: bool = False,
             trim_hidden_window: int = 0,
             trim_hidden_min_views: int = 3,
             vis_snapshot: bool = False,
@@ -314,6 +316,10 @@ class SepDepthTrim2DGSRenderer(Renderer):
         self.t_sat_1e3 = t_sat_1e3
         # ★ 2026-11-08 t_sat_1e5（反向臂）：門檻 1e-3 讓地下 1.24 -> 2.08（被蓋住的顆粒沒梯度、熵照推，同 alpha 0.999）=> 降到 1e-5，被藏得更深的也拿得到梯度。
         self.t_sat_1e5 = t_sat_1e5
+        # ★ 2026-12-05 t_sat_1e2／t_sat_incl_last（使用者「提案都做完」：Gemini 的放寬提前終止）：門檻 1e-2；incl_last＝飽和的那一顆混合完才停
+        #   （原本是不混合就停 => 門檻放寬後不透明面元會整顆被丟、背景漏進來）。⚠ 11-08 舊底量過 1e-3：時間 −0.8%、地下 1.24 -> 2.08、海面上方 x16。
+        self.t_sat_1e2 = t_sat_1e2
+        self.t_sat_incl_last = t_sat_incl_last
         self.trim_hidden_window = trim_hidden_window
         self.trim_hidden_min_views = trim_hidden_min_views
         # ★ 2026-11-07 vis_snapshot（熵閘門「看得到才往 1 推」的訊號；metric `vis_gate_tau` 讀）：每個累加窗口結束時（增生期＝每次 trim 前，
@@ -496,11 +502,13 @@ class SepDepthTrim2DGSRenderer(Renderer):
                 "設了 exact_conic_aabb 但光柵器不認得這個欄位 —— 沒重編。\n"
                 "    rm -rf submodules/diff-surfel-rasterization-trim-pp/build 後重裝\n"
                 "    （CLAUDE.md『Rebuilding the trim rasterizer』；lab 要強制 CUDA_HOME）")
-        for _f in ("t_sat_1e3", "t_sat_1e5"):
+        for _f in ("t_sat_1e3", "t_sat_1e5", "t_sat_1e2"):
             if getattr(self, _f, False) and _f not in GaussianRasterizationSettings._fields:
                 raise RuntimeError(f"設了 {_f} 但光柵器不認得這個欄位 —— 沒重編")
-        if getattr(self, "t_sat_1e3", False) and getattr(self, "t_sat_1e5", False):
-            raise ValueError("t_sat_1e3 與 t_sat_1e5 只能開一個")
+        if getattr(self, "t_sat_incl_last", False) and "incl_last" not in GaussianRasterizationSettings._fields:
+            raise RuntimeError("t_sat_incl_last 需要 12-05 之後的光柵器（incl_last 欄位）—— 沒重編或沒用另編的版本")
+        if sum(bool(getattr(self, k, False)) for k in ("t_sat_1e3", "t_sat_1e5", "t_sat_1e2")) > 1:
+            raise ValueError("t_sat_1e3／t_sat_1e5／t_sat_1e2 只能開一個")
         # ★ 2026-11-05 不計分像素：training_forward 從 module._pix_skip 帶進來（uint8 H*W；None＝這張沒有遮罩）
         _pix = kwargs.get("_pix_skip") if (getattr(self, "skip_unscored_pixels", False) or getattr(self, "_vrs_pix", False)
                                             or getattr(self, "vc_value_mask", False)) else None
@@ -620,6 +628,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
             **({"sat_grad": True} if getattr(self, "opacity_gain", 1.0) != 1.0 else {}),
             **({"t_sat_1e3": True} if getattr(self, "t_sat_1e3", False) else {}),
             **({"t_sat_1e5": True} if getattr(self, "t_sat_1e5", False) else {}),
+            **({"t_sat_1e2": True} if getattr(self, "t_sat_1e2", False) else {}),
+            **({"incl_last": True} if getattr(self, "t_sat_incl_last", False) else {}),
             # ★ 2026-11-07 record_T：record pass 回傳逐顆「每覆蓋像素平均 T」（到達該顆時的穿透率）而不是平均 T*alpha（逐顆可見度）
             **({"record_T": True} if (record_transmittance and kwargs.get("record_T", False)) else {}),
             **({"tile_cull": True} if (not record_transmittance and not kwargs.get("_audit", False)

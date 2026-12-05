@@ -350,6 +350,13 @@ class MCMCCityGSV2Metrics(CityGSV2Metrics):
     surf_tau: float = 2.0
     surf_orient: float = 0.0
     rgb_l2_weight: float = 0.0
+    rgb_huber_delta: float = 0.0
+    """★ 2026-12-05 Huber 取代 L1（使用者「提案都做完」：Gemini 的 Annealed Huber）：>0 => 像素顏色項改成 smooth_l1(beta=δ)＝
+    誤差 |e| <= δ 時 e²/(2δ)（二次、直接壓 MSE），|e| > δ 時 |e| − δ/2（線性、離群值不放大）；斜率在 δ 處接軌（=1）。
+    配 nol2（L2 關，Huber 同時取代 L1＋L2）。δ 從這個值開始，增生結束後線性升到 rgb_huber_delta_end。0＝關（原本的 L1）。"""
+    rgb_huber_delta_end: float = 0.0
+    rgb_huber_ramp: str = "0.7,0.9"
+    """δ 從 rgb_huber_delta 線性升到 rgb_huber_delta_end 的區間（總步數的比例；預設增生結束 70% 到 90%）。"""
     """★ 2026-10-31 L1 混 L2（使用者：少數視角的強證據被 L1 的「每像素只投正負 1 票」稀釋）：
     loss 另加 (1−λ_dssim)×w×mean((I_hat−I)²)。誤差 e 的像素梯度＝sign(e)＋2we —— w=2 時 e≈0.25 的像素是純 L1 的 2 倍。"""
     vrs_mode: str = ""
@@ -891,6 +898,22 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
         threading.Thread(target=_run, daemon=True, name="cap_plane_preload").start()
         print(f"[cap-plane] 背景預讀開始：{len(keys):,} 張（{d}）", flush=True)
 
+    def _huber_update(self, pl_module, step):
+        """★ 12-05 Huber：第一次把 rgb_diff_loss_fn 換成 smooth_l1；每步依進度更新 δ。"""
+        c = self.config
+        d0 = float(c.rgb_huber_delta); d1 = float(getattr(c, "rgb_huber_delta_end", 0.0) or 0.0) or d0
+        a, b = (float(x) for x in str(getattr(c, "rgb_huber_ramp", "0.7,0.9")).split(","))
+        T = max(int(getattr(pl_module.trainer, "max_steps", 0) or 0), 1)
+        f = min(max((step / T - a) / max(b - a, 1e-9), 0.0), 1.0)
+        self._huber_delta = d0 + (d1 - d0) * f
+        if not getattr(self, "_huber_on", False):
+            self._huber_on = True
+            self.rgb_diff_loss_fn = lambda pred, gt: torch.nn.functional.smooth_l1_loss(pred, gt, beta=float(self._huber_delta))
+            print(f"[rgb-huber] ✅ 首次觸發 step={step}：像素顏色項 L1 => Huber（smooth_l1），δ {d0:g} -> {d1:g}（總步數 {a:g}～{b:g}）"
+                  f"{'⚠ L2 還開著' if float(getattr(c, 'rgb_l2_weight', 0.0) or 0.0) > 0 else '，L2 關'}", flush=True)
+        elif step % 2000 == 0:
+            print(f"[rgb-huber] step={step}：δ {self._huber_delta:.4f}", flush=True)
+
     def _sea_cap_analytic(self, cam, inv_native):
         """★ 12-05 解析海面上限（config.depth_cap_plane_obj）：回傳與 `_cap_plane_load` 同格式的 (逆深度 float16, 種類 uint8)，在 GPU 上算、不讀檔。"""
         an = getattr(self, "_sea_an", None)
@@ -1290,6 +1313,8 @@ class MCMCCityGSV2MetricsModule(CityGSV2MetricsModule):
 
     def get_train_metrics(self, pl_module, gaussian_model, step: int, batch, outputs) -> Tuple[Dict[str, Any], Dict[str, bool]]:
         self._bm_cur = None
+        if float(getattr(self.config, "rgb_huber_delta", 0.0) or 0.0) > 0:
+            self._huber_update(pl_module, step)
         if getattr(self.config, "block_mask_dir", ""):
             batch, outputs = self._block_mask_apply(pl_module, step, batch, outputs)
         if getattr(self, "_vrs_cur", None) is not None:

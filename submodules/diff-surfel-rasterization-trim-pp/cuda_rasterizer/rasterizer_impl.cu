@@ -545,9 +545,9 @@ int CudaRasterizer::Rasterizer::forward(
 	FORWARD::setSkipFlags(((lean & 4096) ? 1 : 0) | ((lean & 8192) ? 4 : 0) | ((lean & 16384) ? 8 : 0) | ((lean & 32768) ? 16 : 0)
 	                      | ((lean & 65536) ? 32 : 0) | ((lean & 131072) ? 64 : 0));
 	FORWARD::setRecordT((lean & 256) != 0);   // ★ 2026-11-07 bit 256 = record 模式累加 Σ T（逐顆可見度）
-	FORWARD::setTSat((lean & 1024) ? 0.001f : ((lean & 2048) ? 0.00001f : 0.0001f));   // ★ 2026-11-08 bit 1024 = 飽和門檻 1e-3、bit 2048 = 1e-5（原 1e-4）
+	FORWARD::setTSat((lean & 524288) ? 0.01f : ((lean & 1024) ? 0.001f : ((lean & 2048) ? 0.00001f : 0.0001f)));   // ★ 2026-11-08 bit 1024 = 飽和門檻 1e-3、bit 2048 = 1e-5（原 1e-4）；★ 12-05 bit 524288 = 1e-2
 	FORWARD::setAlphaMax((lean & 262144) ? 0.999999f : ((lean & 512) ? 0.999f : 0.99f));   // ★ 2026-11-07 bit 512 = alpha 上限 0.999；★ 11-29 bit 262144 = 上限 1（1−1e-6）
-	FORWARD::setInclLast((lean & 262144) != 0);   // ★ 11-29 上限 1：飽和的那一顆混合完才停
+	FORWARD::setInclLast((lean & (262144 | 1048576)) != 0);   // ★ 11-29 上限 1：飽和的那一顆混合完才停；★ 12-05 bit 1048576 = 只開「混合完才停」（alpha 上限不變；backward 不用旗標：從最後貢獻者往回走）
 	CHECK_CUDA(FORWARD::render(
 		tile_grid, block,
 		imgState.ranges,
