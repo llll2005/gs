@@ -421,7 +421,7 @@ for t in "${XT[@]:-}"; do
     nonp)   [[ " ${XT[*]} " =~ \ np16\  ]] && { echo "⛔ nonp＝不帶 np16（兩個不能一起寫）"; exit 2; } ;;
     nomg)   XA+=(--model.density.init_args.merge_interval 0) ;;    # 整個合併關掉（merge_prune false 只是改成交給 relocation 搬，合併照做）
     nol2)   XA+=(--model.metric.init_args.rgb_l2_weight 0) ;;
-    hub)    [[ " ${XT[*]} " =~ \ nol2\  ]] || { echo "⛔ hub（Huber 取代 L1＋L2）要和 nol2 一起寫"; exit 2; }   # ★ 12-05 Gemini Annealed Huber：δ 0.08 -> 0.20（增生結束 70% 到 90%）
+    hub)    # ★ 12-05 Gemini Annealed Huber：δ 0.08 -> 0.20（增生結束 70% 到 90%）。Huber 取代 L1；有 nol2 => 也取代 L2（b1／b4 測的是這個）；沒有 nol2 => L2 照加（12-05 晚使用者「1e-3 L2 a 都加進」）
             XA+=(--model.metric.init_args.rgb_huber_delta 0.08 --model.metric.init_args.rgb_huber_delta_end 0.20) ;;
     tsat2)  XA+=(--model.renderer.init_args.t_sat_1e2 true --model.renderer.init_args.t_sat_incl_last true) ;;   # ★ 12-05 提前終止 1e-4 -> 1e-2，飽和那顆混完才停（要 12-05 之後的光柵器）
     tsat3i) XA+=(--model.renderer.init_args.t_sat_1e3 true --model.renderer.init_args.t_sat_incl_last true) ;;   # ★ 12-05 提前終止 1e-4 -> 1e-3，混完才停
