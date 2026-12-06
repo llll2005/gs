@@ -304,6 +304,9 @@ class GaussianSplatting(LightningModule):
             grad_checkpoint: bool = False,
             train_res_schedule: str = "",
             geo_res_scale: float = 1.0,
+            post_growth_app_lr: float = 1.0,
+            late_geo_interval: int = 0,
+            late_geo_from: float = 0.75,
             outside_pool_start: int = 0,
             outside_pool_trainable: bool = True,
             outside_pool_freeze_step: int = 0,
@@ -996,6 +999,37 @@ class GaussianSplatting(LightningModule):
                      "（與影像同大小的已縮小，其餘由使用端按比例取樣）" if extra is not None else ""), flush=True)
         return cam, (cam, (name, gt, mask), extra)
 
+    def _late_phase_hooks(self, step):
+        """★ 2026-12-06 使用者貼 Gemini「救短排程 F1」（F1 掉在 precision＝面元沒貼準表面）：
+        post_growth_app_lr＝增生結束（densify_until_iter）後，SH 底色／高階 SH／不透明度三組的 lr 乘這個值（只乘一次；
+          在 param_group 記 _app_scaled，接續訓練不會重複乘；SH 在 backward 內的 Adam 每步讀 group['lr']，一樣生效）。1.0＝關。
+        late_geo_interval＝從總步數的 late_geo_from 起，法向與 dist 改成每 k 步一次（metric 原本就是「每 k 步、權重乘 k」=> 平均強度不變、次數變多；
+          renderer／幾何步降解析度都讀同一個 metric config，一起切換）。0＝關。"""
+        hp = self.hparams
+        s = float(hp.get("post_growth_app_lr", 1.0) or 1.0)
+        if s != 1.0 and not getattr(self, "_pg_app_done", False):
+            du = int(getattr(self.density_controller.config, "densify_until_iter", 0) or 0)
+            if step > du:
+                n = 0
+                for opt in (self.optimizers() if isinstance(self.optimizers(), (list, tuple)) else [self.optimizers()]):
+                    for g in opt.param_groups:
+                        if g.get("name") in ("shs_dc", "shs_rest", "opacities") and not g.get("_app_scaled", False):
+                            g["lr"] = g["lr"] * s; g["_app_scaled"] = True; n += 1
+                self._pg_app_done = True
+                print(f"[post-growth-lr] ✅ 首次觸發 step {step}（增生到 {du}）：SH 底色／高階 SH／不透明度 lr x{s}（{n} 組）", flush=True)
+                if n == 0:
+                    print("[post-growth-lr] ⚠⚠ 一組都沒找到（param_group 名稱不符？）", flush=True)
+        k = int(hp.get("late_geo_interval", 0) or 0)
+        if k > 0 and not getattr(self, "_late_geo_done", False):
+            ms = int(self.trainer.max_steps or 0)
+            if ms > 0 and step >= int(float(hp.get("late_geo_from", 0.75)) * ms):
+                mc = self.metric.config
+                old = (getattr(mc, "lambda_normal_interval", 1), getattr(mc, "lambda_dist_interval", 1))
+                mc.lambda_normal_interval = k
+                mc.lambda_dist_interval = k
+                self._late_geo_done = True
+                print(f"[late-geo] ✅ 首次觸發 step {step}／{ms}：法向／dist 間隔 {old} -> {k}（權重乘 k 的規則不變）", flush=True)
+
     def training_step(self, batch, batch_idx):
         # ★ 2026-09-18 驗證用（預設關）：CITYGS_BATCH_HASH_STEPS=N => 前 N 步印出送進訓練的 GT 影像雜湊
         #   用來證明資料管線改動（uint8 快取等）對訓練輸入逐位元不變 —— 不受 GPU 運算非確定性影響
@@ -1020,6 +1054,7 @@ class GaussianSplatting(LightningModule):
         self.renderer._is_w = self._is_w
 
         global_step = self.trainer.global_step + 1  # must start from 1 to prevent densify at the beginning
+        self._late_phase_hooks(global_step)   # ★ 12-06 增生結束後外觀 lr 降、後段幾何正則加密（要在下面讀間隔之前）
         # ★ 2026-10-09 低解析度起步（使用者：DLSS 式，前期顆數多時壓低逐像素／逐配對負載）
         _rs = self._train_res_scale(global_step)
         self._res_now = _rs                      # ★ 11-06 metric／renderer 讀它決定低解析度步的 dist 權重（metric.lambda_dist_lowres）
