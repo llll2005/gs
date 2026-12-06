@@ -24,6 +24,7 @@ namespace BACKWARD
 	// ★ 2026-11-07 alpha 上限（必須與 forward 相同；flags bit 128 => 0.999）
 	void setAlphaMax(float a);
 	void setSatGrad(bool on);   // ★ 11-29 截斷的配對不回傳 G／opacity 梯度
+	void setBwdWMin(float w);   // ★ 12-06 反向截斷：lean 步配對權重 T·α < w 不回傳梯度（0＝關）
 	void setSkipFlags(int f);   // ★ 2026-11-16 A-1／A-3：2＝A-1 backward、4＝A-3 backward（逐 warp 只走自己位元為 1 的配對）
 	void setShBasis(const float* U, int K);
 	void setShWhite(bool w);   // ★ 11-29 白色秩 1   // ★ 2026-11-21 晚 SH 可觀測子空間基底（forward.h 同名）

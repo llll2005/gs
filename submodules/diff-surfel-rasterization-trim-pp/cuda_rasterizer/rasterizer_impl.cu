@@ -639,6 +639,7 @@ void CudaRasterizer::Rasterizer::backward(
 	const float* color_ptr = (colors_precomp != nullptr) ? colors_precomp : geomState.rgb;
 	const float* depth_ptr = geomState.depths;
 	const float* transMat_ptr = (transMat_precomp != nullptr) ? transMat_precomp : geomState.transMat;
+	BACKWARD::setBwdWMin((geom_grad & 65536) ? 0.005f : ((geom_grad & 32768) ? 0.002f : 0.f));   // ★ 12-06 bit 32768 = 反向截斷 0.002、bit 65536 = 0.005
 	BACKWARD::setSatGrad((geom_grad & 16384) != 0);   // ★ 11-29 bit 16384 = 截斷的配對不回傳 G／opacity 梯度（面元核心飽和）
 	BACKWARD::setAlphaMax((geom_grad & 8192) ? 0.999999f : ((geom_grad & 128) ? 0.999f : 0.99f));   // ★ 11-29 bit 8192 = 上限 1（1−1e-6，與 forward 相同）
 	//   // ★ 2026-11-07 bit 128 = alpha 上限 0.999（與 forward 相同）

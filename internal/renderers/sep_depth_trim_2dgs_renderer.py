@@ -108,6 +108,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             t_sat_1e5: bool = False,
             t_sat_1e2: bool = False,
             t_sat_incl_last: bool = False,
+            bwd_wcut: int = 0,
             trim_hidden_window: int = 0,
             trim_hidden_min_views: int = 3,
             vis_snapshot: bool = False,
@@ -320,6 +321,11 @@ class SepDepthTrim2DGSRenderer(Renderer):
         #   （原本是不混合就停 => 門檻放寬後不透明面元會整顆被丟、背景漏進來）。⚠ 11-08 舊底量過 1e-3：時間 −0.8%、地下 1.24 -> 2.08、海面上方 x16。
         self.t_sat_1e2 = t_sat_1e2
         self.t_sat_incl_last = t_sat_incl_last
+        # ★ 2026-12-06 bwd_wcut（使用者「改 CUDA 的反向截斷也作」）：lean 步 backward 裡配對權重 T·α < 門檻（2＝0.002、5＝0.005）的配對
+        #   不算、不回傳梯度；往前傳的狀態照常更新（前面顆粒的梯度不受影響）；渲染不變。0＝關。要 12-06 之後的光柵器。
+        if bwd_wcut not in (0, 2, 5):
+            raise ValueError(f"bwd_wcut 只能是 0／2／5（門檻千分之幾），拿到 {bwd_wcut}")
+        self.bwd_wcut = bwd_wcut
         self.trim_hidden_window = trim_hidden_window
         self.trim_hidden_min_views = trim_hidden_min_views
         # ★ 2026-11-07 vis_snapshot（熵閘門「看得到才往 1 推」的訊號；metric `vis_gate_tau` 讀）：每個累加窗口結束時（增生期＝每次 trim 前，
@@ -507,6 +513,8 @@ class SepDepthTrim2DGSRenderer(Renderer):
                 raise RuntimeError(f"設了 {_f} 但光柵器不認得這個欄位 —— 沒重編")
         if getattr(self, "t_sat_incl_last", False) and "incl_last" not in GaussianRasterizationSettings._fields:
             raise RuntimeError("t_sat_incl_last 需要 12-05 之後的光柵器（incl_last 欄位）—— 沒重編或沒用另編的版本")
+        if getattr(self, "bwd_wcut", 0) and "bwd_wcut" not in GaussianRasterizationSettings._fields:
+            raise RuntimeError("bwd_wcut 需要 12-06 之後的光柵器（bwd_wcut 欄位）—— 沒重編或沒用另編的版本")
         if sum(bool(getattr(self, k, False)) for k in ("t_sat_1e3", "t_sat_1e5", "t_sat_1e2")) > 1:
             raise ValueError("t_sat_1e3／t_sat_1e5／t_sat_1e2 只能開一個")
         # ★ 2026-11-05 不計分像素：training_forward 從 module._pix_skip 帶進來（uint8 H*W；None＝這張沒有遮罩）
@@ -630,6 +638,7 @@ class SepDepthTrim2DGSRenderer(Renderer):
             **({"t_sat_1e5": True} if getattr(self, "t_sat_1e5", False) else {}),
             **({"t_sat_1e2": True} if getattr(self, "t_sat_1e2", False) else {}),
             **({"incl_last": True} if getattr(self, "t_sat_incl_last", False) else {}),
+            **({"bwd_wcut": int(self.bwd_wcut)} if getattr(self, "bwd_wcut", 0) else {}),
             # ★ 2026-11-07 record_T：record pass 回傳逐顆「每覆蓋像素平均 T」（到達該顆時的穿透率）而不是平均 T*alpha（逐顆可見度）
             **({"record_T": True} if (record_transmittance and kwargs.get("record_T", False)) else {}),
             **({"tile_cull": True} if (not record_transmittance and not kwargs.get("_audit", False)

@@ -21,6 +21,11 @@ __device__ float g_alpha_max_b = 0.99f;
 //   o·κ 讓核心大片截斷時這個誤差會變大 => 開關打開時截斷的配對不回傳 G／opacity 的梯度（顏色、深度照舊）。關閉＝原行為。
 __device__ bool g_sat_grad_b = false;
 __device__ int g_skipf_b = 0;
+// ★ 2026-12-06 反向微小貢獻截斷（使用者「改 CUDA 的反向截斷也作」；Gemini 提案 2）：只在 renderCUDA_opt（lean 步）。
+//   配對權重 w = T·α < 門檻時，這個配對不算、不回傳任何梯度（顏色、幾何、不透明度、|g|），
+//   但往前傳的狀態（T、accum_rec、last_color、last_alpha、DST 的 last_dL_dT）照常更新 => 前面顆粒的 dL/dα 仍然精確。
+//   forward（渲染）完全不動。0＝關（程式路徑與舊版相同）。GEOM 路徑（幾何步）不看這個值。
+__device__ float g_bwd_wmin_b = 0.f;
 // ★ 2026-11-21 反單應交點：BACKWARD::render 真的走了 renderCUDA_opt（非 DST）且用了 aih 時記下指標，
 //   BACKWARD::preprocess 開頭據此把 dL_dtransMat 的 9 格（Σ dx·g、Σ dy·g、Σ g）換算回 dL/dT，用完清掉。
 static bool s_aih_hom = false;               // ★ 2026-11-21 晚 #9：這次 backward 沒有歸約 Σ g.z（換算時補回）
@@ -1027,6 +1032,23 @@ renderCUDA_opt(
 					if (valid) {
 						T = T / (1.f - alpha);
 						const float dchannel_dcolor = alpha * T;
+						if (!TEX && !RAC && dchannel_dcolor < g_bwd_wmin_b) {   // ★ 12-06 反向截斷：只更新往前傳的狀態，不算也不回傳這個配對的梯度
+							for (int ch = 0; ch < C; ch++) {
+								accum_rec[ch] = last_alpha * last_color[ch] + (1.f - last_alpha) * accum_rec[ch];
+								last_color[ch] = collected_colors[ch * BLOCK_SIZE + j];
+							}
+							if (DST) {
+								const float m_d = NDC_MAP(c_d);
+#if DETACH_WEIGHT
+								const float dL_dweight = 0.f;
+#else
+								const float dL_dweight = (final_D2 + m_d * m_d * final_A - 2 * m_d * final_D) * dL_dreg;
+#endif
+								last_dL_dT = dL_dweight * alpha + (1 - alpha) * last_dL_dT;
+							}
+							last_alpha = alpha;
+							valid = false;
+						} else {
 						float dL_dalpha = 0.0f;
 						// ★ 11-28 面內亮度漸變（TEX＝false 時這段整個不存在）
 						float tf = 1.f, dL_dtf = 0.f; float2 tg = {0.f, 0.f}; bool tex_grad = false;
@@ -1119,6 +1141,7 @@ renderCUDA_opt(
 							if (DST) g[11] = dL_dz;   // 次像素分支：深度梯度進 transMat[8]（同 GEOM 路徑）
 						}
 						g[15] = G * dL_dalpha * satg;
+						}   // ★ 12-06 反向截斷 else 結束
 					}
 				}
 			}
@@ -1718,6 +1741,12 @@ void BACKWARD::setSatGrad(bool on)
 	static int cur = -1;
 	const int v = on ? 1 : 0;
 	if (v != cur) { const bool b = on; cudaMemcpyToSymbol(g_sat_grad_b, &b, sizeof(bool)); cur = v; }
+}
+
+void BACKWARD::setBwdWMin(float w)   // ★ 12-06 反向截斷門檻（0＝關）
+{
+	static float cur = -1.f;
+	if (w != cur) { cudaMemcpyToSymbol(g_bwd_wmin_b, &w, sizeof(float)); cur = w; }
 }
 
 void BACKWARD::setAlphaMax(float a)

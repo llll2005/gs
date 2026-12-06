@@ -315,7 +315,10 @@ class _RasterizeGaussians(torch.autograd.Function):
                 # ★ 2026-11-29 bit13 = alpha 上限 1（必須與 forward 的 lean bit 262144 一致）
                 | (8192 if getattr(raster_settings, "alpha_one", False) else 0)
                 # ★ 2026-11-29 bit14 = 截斷的配對不回傳 G／opacity 梯度（面元核心飽和 opacity_gain > 1 時開）
-                | (16384 if getattr(raster_settings, "sat_grad", False) else 0),
+                | (16384 if getattr(raster_settings, "sat_grad", False) else 0)
+                # ★ 2026-12-06 bit15／bit16 = 反向截斷門檻 0.002／0.005（lean 步配對權重 T·α 小於門檻不回傳梯度；渲染不變）
+                | (32768 if getattr(raster_settings, "bwd_wcut", 0) == 2 else 0)
+                | (65536 if getattr(raster_settings, "bwd_wcut", 0) == 5 else 0),
                 sh_rest, a_m_dc, a_v_dc, a_m_rest, a_v_rest, a_acc, a_hp)
 
         _cap = _depth_cap_of(raster_settings) if geom_grad else None    # ★ 11-11 逐貢獻深度上限：backward 期間再把上限圖交給光柵器
@@ -415,6 +418,7 @@ class GaussianRasterizationSettings(NamedTuple):
     lean_dist : bool = False      # ★ 2026-10-19 dist 版 lean：lean forward 多算 distortion、backward 加它的梯度（需 lean_render）
     absgrad : bool = True   # ★ 2026-10-09：False => backward 不做 absgrad 的 atomicAdd（只有 dL_dmean2D.z 變 0）
     sat_grad : bool = False  # ★ 2026-11-29 截斷（α 頂到上限）的配對不回傳 G／opacity 梯度
+    bwd_wcut : int = 0  # ★ 2026-12-06 反向截斷：0＝關、2＝門檻 0.002、5＝0.005（只在 lean 步；渲染不變）
     alpha_one : bool = False  # ★ 2026-11-29 alpha 上限 1（1−1e-6）＋飽和的那一顆混合完才停（使用者「要 1 不是 0.999」）
     alpha_999 : bool = False  # ★ 2026-11-07 alpha 上限 0.999（原 0.99）：一層不透明面元後的顆粒不再被混合
     t_sat_1e3 : bool = False  # ★ 2026-11-08 飽和門檻 1e-3（原 1e-4）：像素早一點停
@@ -555,6 +559,7 @@ SURF_THICK_SUPPORTED = True
 REMOVAL_ACC_SUPPORTED = True
 ALPHA_ONE_SUPPORTED = True
 SAT_GRAD_SUPPORTED = True
+BWD_WCUT_SUPPORTED = True   # ★ 2026-12-06
 SH_WHITE_SUPPORTED = True   # ★ 11-29 白色秩 1：基底模式 shs_rest 可以是 [N, K, 1]
 # ★ 2026-10-24 呼叫端（renderer）用它判斷這份光柵器支不支援 SH 分開存放／SH Adam 融進 backward（沒重編 => 屬性不存在 => 當場報錯）
 SH_SPLIT_SUPPORTED = True

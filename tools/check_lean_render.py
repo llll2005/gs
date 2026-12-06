@@ -63,6 +63,7 @@ def cmd_dump(a):
     if _aih >= 0:
         renderer.inv_homog = bool(_aih)
     renderer.exact_strip_cull = bool(int(getattr(a, "xcull", 0)))   # ★ 11-21 精確支撐 vs 像素條（需 inv_homog＋skip_box）
+    renderer.bwd_wcut = int(getattr(a, "bwc", 0))   # ★ 12-06 反向截斷（0＝關；舊光柵器只能 0）
     ck = torch.load(a.ckpt, map_location="cpu", weights_only=False)
     dmh = ck["datamodule_hyper_parameters"]
     _pp = dmh["parser"]
@@ -96,7 +97,7 @@ def cmd_dump(a):
         return out
 
     res = {"renders": [], "radii": [], "trans": [], "cover": [], "tiles": [], "dists": [], "N": N,
-           "lean": f"{a.lean}{'+rr' if renderer.record_reduce else ''}{'+tc' if renderer.tile_cull else ''}{('+ab' + str(_ab)) if _ab >= 0 else ''}{'+sat' if renderer.bwd_sat_skip else ''}{'+red' if renderer.bwd_reduce else ''}{'+pb' if renderer.bwd_pair_bit else ''}{('+dist' + str(DW)) if DW > 0 else ''}{'+aih' if getattr(renderer, 'inv_homog', False) else ''}{'+xc' if getattr(renderer, 'exact_strip_cull', False) else ''}"}
+           "lean": f"{a.lean}{'+rr' if renderer.record_reduce else ''}{'+tc' if renderer.tile_cull else ''}{('+ab' + str(_ab)) if _ab >= 0 else ''}{'+sat' if renderer.bwd_sat_skip else ''}{'+red' if renderer.bwd_reduce else ''}{'+pb' if renderer.bwd_pair_bit else ''}{('+dist' + str(DW)) if DW > 0 else ''}{'+aih' if getattr(renderer, 'inv_homog', False) else ''}{'+xc' if getattr(renderer, 'exact_strip_cull', False) else ''}{('+bwc' + str(renderer.bwd_wcut)) if renderer.bwd_wcut else ''}"}
     gsum = {k: torch.zeros_like(p, dtype=torch.float64) for k, p in params.items()}
     vsum = None
     for c in idx:
@@ -535,6 +536,7 @@ def main():
     d.add_argument("--perturb", type=float, default=0.0, help="★ 11-21 位置乘 (1 + eps·randn)；量浮點捨入敏感度用（例 1.2e-7 ≈ float32 的 1 ulp）")
     d.add_argument("--dist", type=float, default=0.0, help="loss 加 dist*mean(rend_dist)；lean=1 時走 dist 版 lean（2026-10-19）")
     d.add_argument("--absgrad", type=int, default=-1, help="1/0＝absgrad_gate 開且明確要／不要 absgrad 累加；-1＝不碰")
+    d.add_argument("--bwc", type=int, default=0, help="★ 12-06 反向截斷 0／2／5（門檻千分之幾；只在 lean 步）")
     c = sp.add_parser("compare"); c.add_argument("a"); c.add_argument("b"); c.add_argument("--label", default="")
     pr = sp.add_parser("profile"); pr.add_argument("--ckpt", required=True); pr.add_argument("--lean", type=int, default=0)
     pr.add_argument("--steps", type=int, default=12); pr.add_argument("--fused", type=int, default=0)
