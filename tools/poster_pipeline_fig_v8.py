@@ -124,7 +124,14 @@ def build():
     cy = (TOP + yb + IMG_H) / 2
     arrow([(lx + sw + 4, cy), (rx - 4, cy)])   # 使用者：小箭頭放在四張圖正中間
     items(lx, yb + IMG_H + 74, GEO); items(rx, yb + IMG_H + 74, SEA)
-    two_images_panel(3, "render.png", "新視角算繪", "normal.png", "表面幾何", OUTPUT)
+    # ★ 12-06 使用者：輸出是「合併後的城市模型」，新視角算繪／表面幾何是拿模型做的事（v4 原本的畫法）
+    ox, ow_ = xs[3], COLS[3][1]; oiw = ow_ - 24; y = TOP
+    if os.path.exists(f"{SRC}/overview.png"):
+        img(ox + 12, y, oiw, "overview.png", h=170); caption(ox + 12, y + 170 + 26, "城市級 2D 高斯模型", oiw); y += 170 + 40
+    items(ox + 12, y + 24, [("16 塊盒內合併", False)]); y += 52
+    text(ox + ow_ / 2, y + 22, "可以用來", FS_C, NAVY, 700, "middle"); y += 34
+    img(ox + 12, y, oiw, "render.png", h=100); caption(ox + 12, y + 100 + 24, "新視角算繪", oiw); y += 100 + 36
+    img(ox + 12, y, oiw, "normal.png", h=100); caption(ox + 12, y + 100 + 24, "表面幾何", oiw)
     text(xs[3] + COLS[3][1] / 2, H - M - 46, "橘字：本研究", FS_C, ORG, 700, "middle")
     text(xs[3] + COLS[3][1] / 2, H - M - 20, "提出或改良的設計", FS_C, ORG, 700, "middle")
 
