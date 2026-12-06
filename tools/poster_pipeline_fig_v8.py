@@ -119,8 +119,11 @@ def build():
     yb = TOP + IMG_H + 40
     img(lx, yb, sw, "blocks.png"); caption(lx, yb + IMG_H + 26, "4×4 分塊", sw)
     img(rx, yb, sw, "sea_layer.png"); caption(rx, yb + IMG_H + 26, "海面錨定層", sw)
-    for yy in (TOP + IMG_H / 2, yb + IMG_H / 2):
-        arrow([(lx + sw + 5, yy), (rx - 5, yy)])
+    # ★ 12-06 使用者：箭頭要有意義 => 只畫一個「左小欄整體 → 右小欄整體」：右邊每一項都是逐塊做、而且都用到校正深度
+    #   （遮罩用校正深度判定；海面物件要遮罩；起點＝校正深度反投影＋海面錨定層），不是兩列各自一對一
+    cy = (TOP + yb + IMG_H) / 2
+    hh = (yb + IMG_H - TOP) / 2 - 20          # 上下橫跨兩列圖 => 一看就是「整欄 → 整欄」
+    add(f'<path d="M{lx + sw + 7:.1f},{cy - hh:.1f} L{rx - 7:.1f},{cy:.1f} L{lx + sw + 7:.1f},{cy + hh:.1f}" fill="none" stroke="{NAVY}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>')
     items(lx, yb + IMG_H + 74, GEO); items(rx, yb + IMG_H + 74, SEA)
     two_images_panel(3, "render.png", "新視角算繪", "normal.png", "表面幾何", OUTPUT)
     text(xs[3] + COLS[3][1] / 2, H - M - 46, "橘字：本研究", FS_C, ORG, 700, "middle")
