@@ -123,6 +123,20 @@ for m, n in (("citygs", "sea_citygs.png"), ("ours", "sea_ours.png")):
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "16", "-i", f, "-frames:v", "1", tmp], check=True)
     save(Image.open(tmp).convert("RGB").crop((0, 200, 1250, 900)), n)
 
+# 7b 海面錨定層（lab 的海面版起點 sfmfill_tri44sea9nd_crop/dup1/block_1.ply 裡標成海面的那幾列，投影到第 1 塊的海港照片 0936）
+if os.path.exists(f"{O}/sea9_block_1.ply"):
+    from plyfile import PlyData
+    v_ = PlyData.read(f"{O}/sea9_block_1.ply")["vertex"]; sm = np.load(f"{O}/sea9_block_1_sea.npy")
+    Xs = np.stack([v_["x"], v_["y"], v_["z"]], 1).astype(np.float64)[sm]
+    ph = Image.open(f"{D}/input/0936.png").convert("RGB")
+    im2 = next(q for q in ims.values() if q.name == "0936.png"); R2 = qvec2rotmat(im2.qvec); t2 = np.asarray(im2.tvec)
+    Xc = Xs @ R2.T + t2; z = Xc[:, 2]; ok = z > 0
+    uu = (fx * Xc[ok, 0] / z[ok] + cx) * sx; vv = (fy * Xc[ok, 1] / z[ok] + cy) * sy
+    ov = Image.new("RGBA", ph.size, (0, 0, 0, 0)); d2 = ImageDraw.Draw(ov)
+    for x_, y_ in zip(uu, vv):
+        if 0 <= x_ < ph.width and 0 <= y_ < ph.height: d2.ellipse((x_ - 5, y_ - 5, x_ + 5, y_ + 5), fill=(70, 160, 230, 150))
+    save(Image.alpha_composite(ph.convert("RGBA"), ov).convert("RGB"), "sea_layer.png"); print("  海面錨定點（畫面內）：", int(((uu >= 0) & (uu < ph.width) & (vv >= 0) & (vv < ph.height)).sum()))
+
 # 8 新視角算繪＋表面法向（lab：tools/probe/render_normal_1206.py 用 fs1206_cl3 合併模型算繪測試視角 0466，下載成 lab_0466_*.png）
 if os.path.exists(f"{O}/lab_0466_rgb.png"):
     save(Image.open(f"{O}/lab_0466_rgb.png").convert("RGB"), "render.png")
