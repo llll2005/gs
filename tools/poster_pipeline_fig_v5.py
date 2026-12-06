@@ -26,9 +26,12 @@ def add(s): out.append(s)
 def esc(s): return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def text(x, y, s, size=FS_M, fill=TXT, weight=400, anchor="start"):
     add(f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FONT}" font-size="{size}" font-weight="{weight}" fill="{fill}" text-anchor="{anchor}">{esc(s)}</text>')
-def img(x, y, w, name, crop=None, border=True):
+def img(x, y, w, name, crop=None, border=True, aspect=None):
     im = Image.open(f"{SRC}/{name}").convert("RGB")
     if crop: im = im.crop(crop)
+    if aspect:   # 置中裁成 寬/高＝aspect
+        tw = min(im.width, round(im.height * aspect)); th = min(im.height, round(im.width / aspect))
+        l, t = (im.width - tw) // 2, (im.height - th) // 2; im = im.crop((l, t, l + tw, t + th))
     h = w * im.height / im.width
     b = io.BytesIO(); im.save(b, "JPEG", quality=90)
     add(f'<image x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" preserveAspectRatio="none" '
@@ -42,7 +45,8 @@ def panel(x, w, title):
 def items(x, y, lst, size=FS_M):
     """lst：(文字, 是否我們的設計)；我們的＝橘字粗體。回傳下一行的 y。"""
     for s, ours in lst:
-        text(x, y, ("・" if not ours else "・") + s, size, ORG if ours else TXT, 700 if ours else 400)
+        add(f'<circle cx="{x + 5:.1f}" cy="{y - size * 0.34:.1f}" r="4" fill="{ORG if ours else TXT}"/>')
+        text(x + 16, y, s, size, ORG if ours else TXT, 700 if ours else 400)
         y += LH
     return y
 def arrow(x):
@@ -64,22 +68,24 @@ def build():
 
     # 1 輸入
     x, w = xs[0], COLS[0][1]; iw = w - 24
-    h = img(x + 12, top, iw, "input_sfm.png"); caption(x + 12, top + h + 24, "空拍照片＋SfM 點", iw)
-    items(x + 14, top + h + 70, [("空拍影像", False), ("相機位置", False), ("SfM 稀疏點", False), ("單目深度", False)])
+    h1 = img(x + 12, top, iw, "input_sfm.png", aspect=4 / 3); caption(x + 12, top + h1 + 24, "照片＋SfM 點", iw)
+    y2 = top + h1 + 38
+    h2 = img(x + 12, y2, iw, "depth_mono.png", aspect=4 / 3); caption(x + 12, y2 + h2 + 24, "單目深度", iw)
+    items(x + 12, y2 + h2 + 70, [("空拍影像", False), ("相機位置", False), ("SfM 稀疏點", False), ("單目深度", False)])
 
     # 2 幾何先驗
     x, w = xs[1], COLS[1][1]; iw = w - 24
-    h1 = img(x + 12, top, iw, "depth_tri.png"); caption(x + 12, top + h1 + 24, "校正後的深度", iw)
+    h1 = img(x + 12, top, iw, "depth_tri.png", aspect=16 / 9); caption(x + 12, top + h1 + 24, "SfM 校正後的深度", iw)
     y2 = top + h1 + 38
-    h2 = img(x + 12, y2, iw, "init.png"); caption(x + 12, y2 + h2 + 24, "表面起點", iw)
-    items(x + 14, y2 + h2 + 70, [("SfM 校正深度", True), ("塊外遮罩三區", True), ("表面起點", True)])
+    h2 = img(x + 12, y2, iw, "mask.png", aspect=16 / 9); caption(x + 12, y2 + h2 + 24, "塊外遮罩（三區）", iw)
+    items(x + 12, y2 + h2 + 70, [("SfM 校正深度", True), ("塊外遮罩三區", True), ("表面起點", True)])
 
     # 3 海面
     x, w = xs[2], COLS[2][1]; iw = w - 24
     h1 = img(x + 12, top, iw, "sea_citygs.png"); caption(x + 12, top + h1 + 24, "CityGaussianV2", iw)
     y2 = top + h1 + 38
     h2 = img(x + 12, y2, iw, "sea_ours.png"); caption(x + 12, y2 + h2 + 24, "我們", iw)
-    items(x + 14, y2 + h2 + 70, [("偵測水體", True), ("海面當成平面", True), ("海面錨定層", True), ("海面深度上限", True), ("浮塊收回", True)])
+    items(x + 12, y2 + h2 + 70, [("偵測水體", True), ("海面當成平面", True), ("海面錨定層", True), ("海面深度上限", True), ("浮塊收回", True)])
 
     # 4 分塊訓練
     x, w = xs[3], COLS[3][1]
@@ -87,12 +93,12 @@ def build():
     items(x + bw + 34, top + 30, [("4×4 分塊", False), ("顆數依 SfM 分配", True), ("不先訓練粗模型", True),
                                   ("2D 高斯", False), ("顏色只學看得到的方向", True)])
     ys = top + max(hb + 40, 5 * LH + 10) + 26
-    sub = [("密度控制", [("MCMC 增生與搬家", False), ("往誤差大處增生", True), ("新點長在面內", True), ("最小 1 像素", True),
+    sub = [("密度控制", [("MCMC 增生搬家", False), ("往誤差大處增生", True), ("新點長在面內", True), ("最小 1 像素", True),
                      ("刪掉透明的高斯", True), ("依貢獻剪枝", True), ("合併相近的高斯", True), ("刪掉沒被看到的", True)]),
            ("損失", [("L1＋SSIM", False), ("加上 L2", True), ("法向一致", False), ("深度集中", True), ("逐貢獻深度上限", True),
                    ("鄰域平面", True), ("不透明度二元化", True), ("正則只算畫面內", True)]),
-           ("加速", [("三段低解析度", True), ("幾何項隔步算", True), ("幾何步半解析度", True), ("高階顏色隔步更新", True),
-                   ("提前終止混合", True), ("跳過碰不到的格子", True), ("數學等價化簡", True)])]
+           ("加速", [("三段低解析度", True), ("幾何項隔步算", True), ("幾何步半解析度", True), ("高階顏色少更新", True),
+                   ("提前終止混合", True), ("跳過空的格子", True), ("數學等價化簡", True)])]
     cw = (w - 28) / 3
     for k, (t, lst) in enumerate(sub):
         cx = x + 14 + k * cw
@@ -102,8 +108,14 @@ def build():
 
     # 5 合併輸出
     x, w = xs[4], COLS[4][1]; iw = w - 24
-    h = img(x + 12, top, iw, "render.png"); caption(x + 12, top + h + 24, "新視角算繪", iw)
-    items(x + 14, top + h + 70, [("盒內合併", False), ("新視角影像", False), ("表面幾何", False)])
+    h1 = img(x + 12, top, iw, "render.png", aspect=4 / 3); caption(x + 12, top + h1 + 24, "新視角算繪", iw)
+    y2 = top + h1 + 38
+    import os
+    if os.path.exists(f"{SRC}/normal.png"):
+        h2 = img(x + 12, y2, iw, "normal.png", aspect=4 / 3); caption(x + 12, y2 + h2 + 24, "表面幾何", iw)
+    else:
+        h2 = 0
+    items(x + 12, y2 + h2 + 70, [("盒內合併", False), ("新視角影像", False), ("表面幾何", False)])
     # 圖例
     text(xs[4] + COLS[4][1] - 12, H - M - 16, "橘字：與 CityGaussianV2 不同", FS_C, ORG, 700, "end")
 

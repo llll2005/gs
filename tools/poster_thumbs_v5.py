@@ -15,7 +15,7 @@ sys.path.insert(0, ".")
 from internal.utils.colmap import read_points3D_binary, read_images_binary, read_cameras_binary, qvec2rotmat
 
 D = "data/matrix_city/aerial/train/block_all"; O = "紀錄/海報圖/素材"; os.makedirs(O, exist_ok=True)
-NAME = "0937.png"; BLK = 1; TW = 960          # 小圖寬（像素）
+NAME = "1201.png"; BLK = 1; TW = 960      # 1201：高樓（深度看得出結構）、遮罩三區都有（A 57%、B 31%、C 12%）          # 小圖寬（像素）
 
 def save(im, n):
     w = TW if im.width > TW else im.width
@@ -47,8 +47,7 @@ for x, y in zip(u[_k], v[_k]): dr.ellipse((x - 4, y - 4, x + 4, y + 4), fill=(25
 save(a, "input_sfm.png"); print("  SfM 點在畫面內：", len(u))
 
 # 2 單目深度 vs 校正深度（逆深度，越亮越近）
-for src, n in (("estimated_depths_lab", "depth_mono.png"), ("estimated_depths_tri", "depth_tri.png")):
-    f = f"{D}/{src}/{NAME}.npy"
+for f, n in ((f"{O}/mono_{NAME[:-4]}.npy", "depth_mono.png"), (f"{D}/estimated_depths_tri/{NAME}.npy", "depth_tri.png")):   # 單目深度本機沒有 => 從 lab 複製（logs/poster_mono_<名>.npy）
     if not os.path.exists(f): print("  ⚠ 缺", f); continue
     d = np.load(f).astype(np.float32); lo, hi = np.percentile(d, 2), np.percentile(d, 98)
     save(Image.fromarray(cmap((d - lo) / max(hi - lo, 1e-9))), n)
@@ -59,8 +58,7 @@ if os.path.exists(mf):
     m = np.asarray(Image.open(mf).convert("L").resize(photo.size, Image.NEAREST)); vals = sorted(set(np.unique(m).tolist())); print("  遮罩值：", vals)
     base = np.asarray(photo).astype(np.float32); out = base.copy()
     # 依值由小到大當 A／B／C（block_mask44 慣例：0＝A 本塊、中間值＝B、最大＝C）；只有兩個值時當 A／C
-    if len(vals) >= 3: A, B, C = vals[0], vals[1], vals[-1]
-    else: A, B, C = vals[0], None, vals[-1]
+    A, B, C = 1, 2, 0     # tools/block_mask44.py：1＝A 塊內（計分）、2＝B 塊外且空（要透明）、0＝C 不計分
     if B is not None: out[m == B] = base[m == B] * 0.45 + np.array([232, 131, 58]) * 0.55
     g = base[m == C].mean(axis=1, keepdims=True); out[m == C] = g * 0.5 + 40
     save(Image.fromarray(out.clip(0, 255).astype(np.uint8)), "mask.png")
@@ -125,5 +123,13 @@ for m, n in (("citygs", "sea_citygs.png"), ("ours", "sea_ours.png")):
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "16", "-i", f, "-frames:v", "1", tmp], check=True)
     save(Image.open(tmp).convert("RGB").crop((0, 200, 1250, 900)), n)
 
-# 8 新視角算繪
-save(Image.open("outputs/site/img/0466_ours.webp").convert("RGB"), "render.png")
+# 8 新視角算繪＋表面法向（lab：tools/probe/render_normal_1206.py 用 fs1206_cl3 合併模型算繪測試視角 0466，下載成 lab_0466_*.png）
+if os.path.exists(f"{O}/lab_0466_rgb.png"):
+    save(Image.open(f"{O}/lab_0466_rgb.png").convert("RGB"), "render.png")
+    _n = np.asarray(Image.open(f"{O}/lab_0466_rend_normal.png").convert("RGB")).astype(np.float32) / 127.5 - 1   # 法向（世界座標，0.5n+0.5）=> 灰階光影（像黏土模型）
+    _l = np.array([0.35, -0.45, 0.82]); _l /= np.linalg.norm(_l)
+    _sh = np.clip((_n * _l).sum(-1), 0, 1); _bg = (np.abs(_n).sum(-1) > 2.9)   # 背景＝(1,1,1) 白
+    _g = (40 + 205 * _sh); _g[_bg] = 250
+    save(Image.fromarray(np.stack([_g * 0.98, _g * 0.99, _g], -1).clip(0, 255).astype(np.uint8)), "normal.png")
+else:
+    save(Image.open("outputs/site/img/0466_ours.webp").convert("RGB"), "render.png")
