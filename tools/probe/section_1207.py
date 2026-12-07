@@ -39,8 +39,8 @@ for c in a.ckpt:
         seg = np.where((np.linalg.norm(pu, axis=1) >= np.linalg.norm(pv, axis=1))[:, None], pu, pv)
         out[f"s{k}_{lab}"] = np.concatenate([m[sel][:, [0, 2]], o[sel][:, None], seg], 1).astype(np.float32)   # x, z, o, dx, dz
         print(f"  剖面 {k}（y0 {y0:.3f}）：{sel.sum():,} 顆", flush=True)
-import open3d as o3d
-P = np.asarray(o3d.io.read_point_cloud(a.gt).points); print("GT", P.shape, flush=True)
+from plyfile import PlyData          # lab 的 open3d 缺 libX11（12-07）=> 用 plyfile 讀
+v = PlyData.read(a.gt)["vertex"]; P = np.stack([v["x"], v["y"], v["z"]], 1).astype(np.float64); print("GT", P.shape, flush=True)
 lo, hi = ys.min() - a.half, ys.max() + a.half; P = P[(P[:, 1] > lo) & (P[:, 1] < hi)]; P = P[inbox(P)]
 for k, y0 in enumerate(ys):
     out[f"s{k}_gt"] = P[np.abs(P[:, 1] - y0) < a.half][:, [0, 2]].astype(np.float32); print(f"  GT 剖面 {k}：{len(out[f's{k}_gt']):,} 點")
