@@ -137,7 +137,7 @@ if os.path.exists(f"{O}/sea9_block_1.ply"):
         if 0 <= x_ < ph.width and 0 <= y_ < ph.height: d2.ellipse((x_ - 5, y_ - 5, x_ + 5, y_ + 5), fill=(70, 160, 230, 150))
     save(Image.alpha_composite(ph.convert("RGBA"), ov).convert("RGB"), "sea_layer.png"); print("  海面錨定點（畫面內）：", int(((uu >= 0) & (uu < ph.width) & (vv >= 0) & (vv < ph.height)).sum()))
 
-# 8 新視角算繪＋表面法向（lab：tools/probe/render_normal_1206.py 用 fs1206_cl3 合併模型算繪測試視角 0466，下載成 lab_0466_*.png）
+# 8 新視角算繪＋表面法向（lab：tools/probe/render_normal_1206.py 用最終模型 fs1207_final（12-07；之前是 fs1206_cl3）算繪測試視角 0466，下載成 lab_0466_*.png）
 if os.path.exists(f"{O}/lab_0466_rgb.png"):
     save(Image.open(f"{O}/lab_0466_rgb.png").convert("RGB"), "render.png")
     _n = np.asarray(Image.open(f"{O}/lab_0466_rend_normal.png").convert("RGB")).astype(np.float32) / 127.5 - 1   # 法向（世界座標，0.5n+0.5）=> 灰階光影（像黏土模型）
