@@ -30,9 +30,8 @@ def build():
         x = k * (cw + gap)
         add(f'<rect x="{x:.1f}" y="2" width="{cw:.1f}" height="{H - 4}" rx="18" fill="#FFFFFF" fill-opacity="0.93" stroke="{LINE}" stroke-width="2"/>')
         add(f'<path d="M{x:.1f},{20} a18,18 0 0 1 18,-18 h{cw - 36:.1f} a18,18 0 0 1 18,18 v{head - 20} h{-cw:.1f} z" fill="{NAVY}"/>')
-        text(x + cw / 2, 56, goal, 36, "#FFFFFF", 700)
-        text(x + cw / 2, 118, num, 54, "#FFD8B8", 700)
-        text(x + cw / 2, 154, sub, 22, "#DCE8F3", 400)
+        text(x + cw / 2, 62, goal, 36, "#FFFFFF", 700)
+        text(x + cw / 2, 132, num, 56, "#FFD8B8", 700)
         # 疊起來的機制條：由下往上疊（最下面一條最寬），表示「一層一層加上去」
         y0 = head + 24
         for j, (m, ours) in enumerate(mech):
@@ -40,8 +39,6 @@ def build():
             bx, bw_ = x + inset, cw - 2 * inset; by = y0 + j * (bh + bg)
             add(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw_:.1f}" height="{bh}" rx="12" fill="{"#FCEFE4" if ours else "#EEF3F8"}" stroke="{ORG if ours else NAVY}" stroke-width="2.5"/>')
             text(x + cw / 2, by + bh / 2 + 11, m, 30, ORG if ours else TXT, 700 if ours else 400)
-            if j < len(mech) - 1:
-                text(x + cw / 2, by + bh + bg / 2 + 8, "＋", 22, NAVY, 700)
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--out", default="紀錄/海報圖/PPT_三大主軸"); a = ap.parse_args()
