@@ -22,7 +22,7 @@ from PIL import Image
 src, dst, url = sys.argv[1:4]
 s = open(src, encoding="utf-8").read()
 i = s.index("</style>") + len("</style>")
-desc = "一張 RTX 3090、1.33 小時重建整座 MatrixCity 空拍城市：飛行影片與測試視角對照（CityGaussianV2 對我們）。"
+desc = "一張 RTX 3090、1.26 小時重建整座 MatrixCity 空拍城市：飛行影片與測試視角對照（CityGaussianV2 對我們）。"
 pre = f"""<!doctype html>
 <html lang="zh-Hant">
 <head>
