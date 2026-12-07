@@ -259,7 +259,6 @@ def R_vram(out):
     for g in (0, 4, 8, 12, 16):
         f.line([(110, Y(g)), (650, Y(g))], "#FFFFFF", 1.5, op=0.9); f.text(100, Y(g) + 7, f"{g}", 19, SUB, 400, "end")
     f.text(40, Y(8), "GB", 19, SUB, 400, "middle")
-    f.line([(110, Y(6)), (650, Y(6))], RED, 2.5, "8,6"); f.text(648, Y(6) - 8, "筆電 RTX 4050（6 GB）", 18, RED, 700, "end")
     cols = [("CityGaussianV2", [m / 1024 for m in CG_ALLOC_MIB], STEEL, 250), ("我們", OURS_ALLOC_GB, ORG, 500)]
     rng = np.random.default_rng(1)
     for lab, vals, c, cx in cols:
@@ -477,8 +476,7 @@ def R_pain3(out, coast="outputs/lab/cmp1207/coast0540_citygs_rgb.jpg"):
     gsc = bw / 16.0; f.line([(x0, 254), (x0 + bw, 254)], SUB, 2)
     for g in (0, 4, 8, 12, 16): f.line([(x0 + g * gsc, 254), (x0 + g * gsc, 260)], SUB, 2); f.text(x0 + g * gsc, 282, f"{g}", 16, SUB)
     f.rect(x0 + 7.1 * gsc, 214, (14.2 - 7.1) * gsc, 34, STEEL, 1, rx=4); f.text(x0 + 10.65 * gsc, 238, "7.1～14.2 GB", 18, "#FFFFFF", 700)
-    f.line([(x0 + 6 * gsc, 206), (x0 + 6 * gsc, 256)], RED, 3, "6,4"); f.text(x0 + 6 * gsc - 6, 304, "6 GB 筆電顯卡", 17, RED, 700, "end")
-    f.text(240, 338, "CityGaussianV2；粗模型這一步就要 6.9 GB", 17, SUB)
+    f.text(240, 338, "CityGaussianV2，同一張 RTX 3090 實測", 17, SUB)
     # ② 平均深度：前後各一層，平均剛好落在表面
     x1 = pw + gap; gy = 236
     f.add(f'<rect x="{x1 + 40}" y="{gy}" width="{pw - 80}" height="70" fill="#8DA6BC" fill-opacity="0.35"/>')
