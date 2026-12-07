@@ -87,6 +87,7 @@ def quat_rot(q):
                         torch.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], 1),
                         torch.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1)], 1)   # [N,3,3]，行＝軸
 
+@torch.no_grad()
 def ray_profile(m, cam, px, py):
     """一條光線上逐顆 2DGS 交點（照光柵器：中心深度排序、rho＝min(rho3d, rho2d)、alpha＝min(.99, o·e^{-rho/2})、alpha < 1/255 跳過）。"""
     Rw = cam.R.to(dev).float(); Tw = cam.T.to(dev).float(); o = -Rw.T @ Tw
