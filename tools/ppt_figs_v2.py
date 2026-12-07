@@ -418,7 +418,7 @@ def R_step(out, log):
     seg, real, hooks, cls, nsteps, N = parse_mech(log); w = {k: v[1] for k, v in seg.items()}
     other = sum(v for k, v in w.items() if k not in (3, 4, 6, 7, 9, 0))
     cats = [("前向算繪", w[3], ORG), ("反向傳播", w[6], NAVY), ("損失計算", w[4], STEEL), ("密度控制", w[7], ORG2),
-            ("優化器", w[9], "#5C7F9E"), ("其他", w[0] + other, "#B9C6D3")]
+            ("優化器", w[9], "#5C7F9E"), ("其他", w[0] + other, "#9AAABB")]
     tot = sum(v for _, v, _ in cats)
     f = Fig(700, 520); f.card("每一步的時間花在哪（我們，第 4 塊）")
     x0, bw = 40, 620; x = x0
@@ -430,14 +430,15 @@ def R_step(out, log):
     for i, (nm, v, c) in enumerate(cats):
         xx = lx + (i % 3) * 210; yy = ly + (i // 3) * 34
         f.rect(xx, yy - 16, 20, 18, c, 1, rx=3); f.text(xx + 28, yy, f"{nm} {100 * v / tot:.0f}%", 20, TXT, 400, "start")
-    f.text(350, 290, f"平均一步約 16 ms（純訓練 4,195 s ÷ 16 塊 × 16k 步）", 19, SUB)
+    f.text(350, 290, "平均一步約 16 ms（純訓練 4,195 s ÷ 16 塊 ÷ 16k 步）", 19, SUB)
+    f.text(350, 316, "比例取自第 4 塊逐段計時；其他＝資料載入、MCMC 雜訊、排程等", 16, SUB)
     # 56 倍從哪來
-    f.section(342, "56 倍從哪來", 23)
+    f.section(360, "56 倍從哪來", 23)
     rows = [("步數", "60k → 16k", "3.75 倍"), ("每一步", "254 → 16 ms", "15.5 倍"), ("粗模型", "3.54 h → 不用", "")]
     for k, (a_, b_, c_) in enumerate(rows):
-        yy = 384 + k * 40
+        yy = 398 + k * 36
         f.text(60, yy, a_, 21, TXT, 700, "start"); f.text(180, yy, b_, 21, TXT, 400, "start"); f.text(640, yy, c_, 22, ORG, 700, "end")
-    f.text(350, 506, "CityGaussianV2 每步 254 ms＝67.65 h ÷（16 塊 × 60k 步）；每塊顆數多 3～5 倍、每步兩次反向", 15, SUB)
+    f.text(350, 506, "CityGaussianV2 每步 254 ms＝67.65 h ÷（16 塊 × 60k 步）；每塊顆數平均多約 4 倍、每步兩次反向", 15, SUB)
     f.save(out)
 
 # ═════════ 痛點：海面浮塊遮住多少訓練畫面（lab tools/probe/sea_floater_cost_1207.py，有海面的 12 塊）═════════
