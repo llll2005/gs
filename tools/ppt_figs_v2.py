@@ -338,7 +338,7 @@ def comparisons(outdir, site="outputs/site/img"):
         v = fr["id"]; ims = [Image.open(f"{site}/{v}_{m}.webp").convert("RGB") for m in ("citygs", "ours", "gt")]
         f = Fig(1500, 330); f.card(None, 0.42)
         iw, ih = 470, 264.4
-        labs = (f"CityGaussianV2　{fr['psnr_citygs']:.2f} dB", f"我們　{fr['psnr_ours']:.2f} dB", "真實照片")
+        labs = (f"CityGaussianV2　{fr['psnr_citygs']:.2f} dB", f"我們　{fr['psnr_ours']:.2f} dB" + ("（反例）" if fr["delta"] < 0 else ""), "真實照片")
         for k, (im, lab, col) in enumerate(zip(ims, labs, (TXT, ORG, SUB))):
             x = 20 + k * (iw + 20); f.img(x, 16, iw, ih, im); f.text(x + iw / 2, 316, lab, 24, col, 700)
         f.save(f"{outdir}/對照_{v}")
