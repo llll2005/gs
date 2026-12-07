@@ -352,17 +352,19 @@ def _heat(gt, W, flat=None, wmax=0.3, dim=0.82):
     a = np.clip(W / wmax, 0, 1)[..., None] * 0.9; im = im * (1 - a) + np.array([235, 60, 30]) * a
     return Image.fromarray(im.clip(0, 255).astype(np.uint8))
 
-def _ray(f, x, y, w, h, d, lab, zcap, color_front, title, xmax=1.6):
-    """一條光線上的逐顆貢獻：橫軸＝深度 ÷ 校正表面深度，長條高＝T·α；表面後方的畫紅。"""
-    zi, ww = d[f"ray_{lab}_zi"], d[f"ray_{lab}_w"]; r = zi / zcap * (1 + 0.0)
-    X = lambda v: x + (min(max(v, 0.6), xmax) - 0.6) / (xmax - 0.6) * w
+def _ray(f, x, y, w, h, d, lab, zcap, color_front, title, lo=0.93, hi=1.17):
+    """一條光線上的逐顆貢獻：橫軸＝深度相對校正深度（0＝表面），長條高＝T·α；落在上限（表面後 1%）後方的畫紅。"""
+    zs = zcap / 1.01; zi, ww = d[f"ray_{lab}_zi"], d[f"ray_{lab}_w"]; r = zi / zs
+    X = lambda v: x + (min(max(v, lo), hi) - lo) / (hi - lo) * w
     f.line([(x, y + h), (x + w, y + h)], SUB, 2)
-    f.line([(X(1.0), y + 6), (X(1.0), y + h + 4)], NAVY, 3, "7,5")
+    for t, s_ in ((0.95, "−5%"), (1.0, "表面"), (1.05, "+5%"), (1.10, "+10%"), (1.15, "+15%")):
+        f.line([(X(t), y + h), (X(t), y + h + 6)], SUB, 2); f.text(X(t), y + h + 26, s_, 17, NAVY if t == 1.0 else SUB, 700 if t == 1.0 else 400)
+    f.line([(X(1.0), y + 4), (X(1.0), y + h)], NAVY, 3, "7,5")
     hmax = max(0.25, float(ww.max()) if len(ww) else 0.25)
     for zz, wv in sorted(zip(r, ww), key=lambda t: -t[1]):
-        hh = max(wv / hmax * (h - 14), 2); xx = X(zz); behind = zz > 1.0
-        f.rect(xx - 3, y + h - hh, 6, hh, RED if behind else color_front, 0.9, rx=1)
-    beh = float(ww[r > 1.0].sum())
+        hh = max(wv / hmax * (h - 10), 2); behind = zz > 1.01
+        f.rect(X(zz) - 4, y + h - hh, 8, hh, RED if behind else color_front, 0.9, rx=1)
+    beh = float(ww[r > 1.01].sum())
     f.text(x, y - 6, title, 21, ORG if lab == "full" else TXT, 700, "start")
     f.text(x + w, y - 6, f"表面後方的貢獻 {beh:.2f}", 20, RED if beh > 0.05 else SUB, 700, "end")
     return beh
@@ -379,22 +381,23 @@ def M3(out, npz):
     f.rect(290, y - 15, 22, 16, "#EB3C1E", 0.9, rx=3); f.text(320, y, "拿掉上限時，表面後方的貢獻", 19, SUB, 400, "start")
     y += 52; f.section(y, "白圈那個像素的光線")
     zc = float(d["zcap"][0])
-    _ray(f, 40, y + 46, 520, 96, d, "nocap", zc, NAVY, "拿掉上限")
-    _ray(f, 40, y + 196, 520, 96, d, "full", zc, ORG, "完整方法")
-    f.text(300, y + 330, "橫軸＝深度（虛線＝校正深度的表面）；長條＝每顆的貢獻 T·α", 18, SUB)
-    y += 372; f.section(y, "海面：每格一顆，固定在海面上")
+    _ray(f, 40, y + 46, 520, 92, d, "nocap", zc, NAVY, "拿掉上限")
+    _ray(f, 40, y + 196, 520, 92, d, "full", zc, ORG, "完整方法")
+    f.text(300, y + 344, "橫軸＝比校正深度深多少；長條＝每顆的貢獻 T·α", 18, SUB)
+    y += 384; f.section(y, "海面：每格一顆，固定在海面上")
     f.img(16, y + 18, 568, 1110 - y - 34, Image.open(f"{SRC}/sea_layer.png"))
     f.save(out)
 
 def A_cap(out, npzs):
-    f = Fig(700, 560); f.card("有無深度上限：真實訓練影像上")
+    f = Fig(700, 590); f.card("有無深度上限：真實訓練影像上")
     iw = 316; gap = 20; x0 = (700 - 2 * iw - gap) / 2
     for c, (lab, col, key) in enumerate((("拿掉深度上限", TXT, "W_nocap"), ("完整方法", ORG, "W_full"))):
         x = x0 + c * (iw + gap); f.text(x + iw / 2, 100, lab, 25, col, 700)
         for r, p in enumerate(npzs[:2]):
-            d = np.load(p); H, W = d["gt"].shape[:2]; ih = iw * H / W
-            f.img(x, 116 + r * (ih + 12), iw, ih, _heat(d["gt"], d[key]), crop=False)
-    f.rect(150, 516, 22, 16, "#EB3C1E", 0.9, rx=3); f.text(180, 531, "紅＝落在校正表面後方的貢獻（藏在地面下的面元）", 18, SUB, 400, "start")
+            d = np.load(p); H, W = d["gt"].shape[:2]; ih = iw * H / W; y = 116 + r * (ih + 34)
+            f.img(x, y, iw, ih, _heat(d["gt"], d[key]), crop=False)
+            m = float(d[key][d["flat"]].mean()); f.text(x + iw / 2, y + ih + 24, f"表面後方的貢獻：平均 {m:.2f}", 18, RED if m > 0.1 else SUB, 700)
+    f.rect(108, 554, 22, 16, "#EB3C1E", 0.9, rx=3); f.text(138, 569, "紅＝落在校正表面後方的貢獻（藏在地面、屋頂下的面元）", 18, SUB, 400, "start")
     f.save(out)
 
 # ═════════ 結果：每步時間拆解（lab task_mech_time.sh 的逐段計時 log）＋56 倍從哪來 ═════════
@@ -439,9 +442,9 @@ def main():
     if want("At"): A_trade(f"{a.out}/消融_步數顆數")
     if want("Cmp"): comparisons(f"{a.out}/對照照片")
     import glob as _g
-    cv = sorted(_g.glob("outputs/lab/capview1207/b1/cap_view_1_*.npz"))
-    if want("M3") and cv: M3(f"{a.out}/方法三_深度上限與海面", cv[0])
-    if want("Ac") and cv: A_cap(f"{a.out}/消融_深度上限", cv)
+    cv = ["outputs/lab/capview1207/b1/cap_view_1_1.npz", "outputs/lab/capview1207/b4/cap_view_4_1.npz"]   # 沒有水面的兩個視角（水面像素的校正深度不是訓練用的海面上限）
+    if want("M3") and os.path.exists(cv[0]): M3(f"{a.out}/方法三_深度上限與海面", cv[0])
+    if want("Ac") and os.path.exists(cv[1]): A_cap(f"{a.out}/消融_深度上限", cv)
     ml = sorted(_g.glob("outputs/lab/mech1207/mech_time_tune_b4_s16000_*.log"))
     if want("Rs") and ml: R_step(f"{a.out}/結果_每步時間", ml[-1])
 
