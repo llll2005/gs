@@ -463,6 +463,42 @@ def R_seapain(out, src="outputs/lab/seacost1207"):
     f.text(26, 472, "有海面的 12 塊合計；拿掉海面機制的純訓練反而快 4.6%（浮塊本身佔的算繪量很小）", 17, SUB, 400, "start")
     f.save(out)
 
+# ═════════ 研究動機：三大痛點各一格（1500x360，放第 4 頁文字下方）═════════
+def R_pain3(out, coast="outputs/lab/cmp1207/coast0540_citygs_rgb.jpg"):
+    f = Fig(1500, 360); pw, gap = 480, 30
+    for k, t in enumerate(("① 訓練慢、顯存大", "② 平均深度掩蓋地下層", "③ 海面浮塊遮住畫面")):
+        x = k * (pw + gap); f.rect(x, 0, pw, 360, "#FFFFFF", 0.42, rx=10); f.text(x + pw / 2, 46, t, 28, NAVY, 700)
+    # ① 時間與顯存（CityGaussianV2，同一張 RTX 3090）
+    x0, bw = 30, 330; sc = bw / 72.0
+    f.text(x0, 96, "訓練時間（同一張 RTX 3090）", 19, SUB, 400, "start")
+    f.rect(x0, 110, 3.54 * sc, 34, STEEL, 0.55, rx=4); f.rect(x0 + 3.54 * sc, 110, 67.65 * sc, 34, STEEL, 1, rx=4)
+    f.text(x0 + 3.54 * sc + 67.65 * sc / 2, 134, "粗模型＋16 塊分塊訓練", 17, "#FFFFFF", 700); f.text(x0 + bw + 12, 135, "71.2 h", 23, TXT, 700, "start")
+    f.text(x0, 196, "每塊訓練顯存（峰值）", 19, SUB, 400, "start")
+    gsc = bw / 16.0; f.line([(x0, 254), (x0 + bw, 254)], SUB, 2)
+    for g in (0, 4, 8, 12, 16): f.line([(x0 + g * gsc, 254), (x0 + g * gsc, 260)], SUB, 2); f.text(x0 + g * gsc, 282, f"{g}", 16, SUB)
+    f.rect(x0 + 7.1 * gsc, 214, (14.2 - 7.1) * gsc, 34, STEEL, 1, rx=4); f.text(x0 + 10.65 * gsc, 238, "7.1～14.2 GB", 18, "#FFFFFF", 700)
+    f.line([(x0 + 6 * gsc, 206), (x0 + 6 * gsc, 256)], RED, 3, "6,4"); f.text(x0 + 6 * gsc - 6, 304, "6 GB 筆電顯卡", 17, RED, 700, "end")
+    f.text(240, 338, "CityGaussianV2；粗模型這一步就要 6.9 GB", 17, SUB)
+    # ② 平均深度：前後各一層，平均剛好落在表面
+    x1 = pw + gap; gy = 236
+    f.add(f'<rect x="{x1 + 40}" y="{gy}" width="{pw - 80}" height="70" fill="#8DA6BC" fill-opacity="0.35"/>')
+    f.line([(x1 + 40, gy), (x1 + pw - 40, gy)], NAVY, 4); f.text(x1 + pw - 46, gy + 30, "真實表面", 18, NAVY, 700, "end")
+    cam = (x1 + 70, 92); end = (x1 + 330, 320)
+    f.add(f'<path d="M{cam[0] - 22},{cam[1] - 14} h34 v28 h-34 z" fill="{NAVY}"/>')
+    f.line([cam, end], SUB, 3, "9,7")
+    P = lambda t: (cam[0] + (end[0] - cam[0]) * t, cam[1] + (end[1] - cam[1]) * t)
+    ts = (gy - cam[1]) / (end[1] - cam[1]); tf, tb = ts - 0.22, ts + 0.22
+    (xa, ya), (xb, yb), (xs, ys) = P(tf), P(tb), P(ts)
+    f.disk(xa, ya, 56, 0, ORG, 10); f.disk(xb, yb, 56, 0, RED, 10)
+    f.text(xa + 40, ya - 4, "前面一層", 18, ORG, 700, "start"); f.text(xb + 40, yb + 6, "地下一層", 18, RED, 700, "start")
+    f.circle(xs, ys, 8, "#FFFFFF", 1, NAVY, 3); f.text(xs + 16, ys - 12, "平均深度＝表面 ✓", 19, NAVY, 700, "start")
+    f.text(x1 + pw / 2, 338, "深度 loss 只看平均 => 地下那一層不會被罰", 18, SUB)
+    # ③ 海面浮塊（CityGaussianV2 的海岸畫面）
+    x2 = 2 * (pw + gap); im = Image.open(coast).convert("RGB").crop((240, 60, 1040, 510))
+    f.img(x2 + 24, 70, pw - 48, (pw - 48) * im.height / im.width, im, crop=False)
+    f.text(x2 + pw / 2, 338, "CityGaussianV2：平均遮住訓練畫面 10%、單張最多 74%", 17, SUB)
+    f.save(out)
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--out", default="紀錄/海報圖/PPT圖_v2"); ap.add_argument("--only", nargs="*"); a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); want = lambda k: not a.only or k in a.only
@@ -482,6 +518,7 @@ def main():
     if want("Ac") and os.path.exists(cv[1]): A_cap(f"{a.out}/消融_深度上限", cv)
     ml = sorted(_g.glob("outputs/lab/mech1207/mech_time_tune_b4_s16000_*.log"))
     if want("Rp"): R_seapain(f"{a.out}/痛點_海面浮塊")
+    if want("Rp3"): R_pain3(f"{a.out}/研究動機_三大痛點")
     if want("Rs") and ml: R_step(f"{a.out}/結果_每步時間", ml[-1])
 
 if __name__ == "__main__":
