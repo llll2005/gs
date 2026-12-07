@@ -58,23 +58,36 @@ def depth_cmap(x):
     c0, c1, c2 = np.array([30, 60, 120]), np.array([60, 170, 190]), np.array([250, 225, 120])
     return np.where(x < 0.5, c0 + (c1 - c0) * (x / 0.5), c1 + (c2 - c1) * ((x - 0.5) / 0.5)).astype(np.uint8)
 
-# ═════════ 方法（一）：校正深度＋分配上限 ═════════
+# ═════════ 方法（一）：校正深度＋塊外遮罩三區＋分配上限 ═════════
+MASK_VIEW = ("1", "1647")   # 第 1 塊的訓練影像；三區都有（鄰塊高樓擋住本塊街道＝C）
 def M1(out, cap_avg=2.1):
     f = Fig(600, 1110); f.card("前處理：不訓練粗模型")
-    f.section(108, "SfM 點局部校正單目深度")
+    D = "data/matrix_city/aerial/train/block_all"
+    f.section(100, "SfM 點局部校正單目深度")
     d = np.load(f"{SRC}/mono_1201.npy").astype(np.float32); lo, hi = np.percentile(d, 2), np.percentile(d, 98)
-    iw, ih = 262, 168
-    f.img(26, 128, iw, ih, Image.fromarray(depth_cmap((d - lo) / max(hi - lo, 1e-9)))); f.text(26 + iw / 2, 128 + ih + 32, "單目深度", 23, SUB, 700)
-    f.img(600 - 26 - iw, 128, iw, ih, Image.open(f"{SRC}/depth_tri.png")); f.text(600 - 26 - iw / 2, 128 + ih + 32, "SfM 校正後", 23, ORG, 700)
-    f.text(300, 372, "深度誤差中位數", 22, SUB)
+    iw, ih = 262, 150
+    f.img(26, 116, iw, ih, Image.fromarray(depth_cmap((d - lo) / max(hi - lo, 1e-9)))); f.text(26 + iw / 2, 116 + ih + 28, "單目深度", 22, SUB, 700)
+    f.img(600 - 26 - iw, 116, iw, ih, Image.open(f"{SRC}/depth_tri.png")); f.text(600 - 26 - iw / 2, 116 + ih + 28, "SfM 校正後", 22, ORG, 700)
+    f.text(40, 336, "誤差中位", 20, SUB, 400, "start")
     for k, (lab, v, c) in enumerate((("單目", 2.15, NAVY), ("校正後", 0.15, ORG))):
-        y = 392 + k * 58; w = 330 * v / 2.15
-        f.text(118, y + 30, lab, 24, c, 700, "end"); f.rect(132, y, max(w, 7), 40, c, 1, rx=6); f.text(132 + max(w, 7) + 12, y + 30, f"{v:.2f}%", 26, c, 700, "start")
+        y = 318 + k * 40; w = 300 * v / 2.15
+        f.text(210, y + 24, lab, 21, c, 700, "end"); f.rect(222, y, max(w, 7), 30, c, 1, rx=5); f.text(222 + max(w, 7) + 10, y + 24, f"{v:.2f}%", 22, c, 700, "start")
+    # ── 塊外遮罩三區（真實訓練影像）──
+    f.section(436, "塊外遮罩：每張訓練影像分三區")
+    blk, nm = MASK_VIEW
+    g = Image.open(f"{D}/input/{nm}.png").convert("RGB").resize((960, 540)); m = np.array(Image.open(f"{D}/block_masks44_tri/block_{blk}/{nm}.png").resize((960, 540), Image.NEAREST))
+    im = np.asarray(g).astype(np.float32)
+    for v, c in ((2, np.array([60, 140, 230])), (0, np.array([150, 150, 150]))):
+        k = m == v; im[k] = im[k] * 0.45 + c * 0.55
+    f.img(16, 454, 352, 198, Image.fromarray(im.clip(0, 255).astype(np.uint8)), crop=False)
+    for k, (c, op, t1, t2) in enumerate((("#FFFFFF", 0.9, "A 塊內", "照常計分"), ("#3C8CE6", 0.9, "B 塊外、空的", "要求透明"), ("#969696", 0.9, "C 被擋住、交界帶", "不計分"))):
+        y = 470 + k * 64
+        f.rect(382, y, 24, 24, c, op, NAVY if k == 0 else "none", 1.5 if k == 0 else 0, rx=4)
+        f.text(414, y + 20, t1, 20, TXT, 700, "start"); f.text(414, y + 46, t2, 19, ORG if k == 1 else SUB, 700 if k == 1 else 400, "start")
     # ── 分配上限 ──
     import torch
     sys.path.insert(0, ".")
     from internal.utils.colmap import read_points3D_binary
-    D = "data/matrix_city/aerial/train/block_all"
     p = torch.load(f"{D}/partition/partitions-dim_4_4_visibility_0.08/partitions.pt", map_location="cpu", weights_only=False)
     Rt = p["extra_data"]["rotation_transform"][:3, :3].double().numpy()
     pts = read_points3D_binary(f"{D}/sparse/0/points3D.bin")
@@ -83,25 +96,24 @@ def M1(out, cap_avg=2.1):
     pxy = p["partition_coordinates"]["xy"].double().numpy(); psz = p["scene_config"]["partition_size"].double().numpy()
     lo2, hi2 = np.percentile(xy, 0.5, 0), np.percentile(xy, 99.5, 0); mn = np.clip(pxy, lo2, hi2); mx = np.clip(pxy + psz, lo2, hi2)
     w = json.load(open("configs/cap_alloc_sfm_g44.json"))["weights"]; caps = {int(k): v * cap_avg for k, v in w.items()}
-    f.section(548, f"依 SfM 點數分配每塊上限")
-    ax, ay, aw, ah = 26, 572, 400, 400
-    s = min(aw / (hi2[0] - lo2[0]), ah / (hi2[1] - lo2[1])); ox = ax + (aw - s * (hi2[0] - lo2[0])) / 2; oy = ay + (ah - s * (hi2[1] - lo2[1])) / 2
-    T = lambda x, y: (ox + (x - lo2[0]) * s, oy + (hi2[1] - y) * s)
+    f.section(712, "依 SfM 點數分配每塊上限")
+    ax, ay, aw, ah = 26, 726, 330, 330
+    s_ = min(aw / (hi2[0] - lo2[0]), ah / (hi2[1] - lo2[1])); ox = ax + (aw - s_ * (hi2[0] - lo2[0])) / 2; oy = ay
+    T = lambda x, y: (ox + (x - lo2[0]) * s_, oy + (hi2[1] - y) * s_)
     cmin, cmax = min(caps.values()), max(caps.values())
     def col(v):
-        t = (v - cmin) / (cmax - cmin); a = np.array([253, 236, 220]); b = np.array([194, 97, 31]); c = (a + (b - a) * t).astype(int); return f"rgb({c[0]},{c[1]},{c[2]})"
+        t = (v - cmin) / (cmax - cmin); a_ = np.array([253, 236, 220]); b_ = np.array([194, 97, 31]); c = (a_ + (b_ - a_) * t).astype(int); return f"rgb({c[0]},{c[1]},{c[2]})"
     for b in range(len(mn)):
         (x0, y1), (x1, y0) = T(mn[b, 0], mn[b, 1]), T(mx[b, 0], mx[b, 1]); f.rect(x0, y0, x1 - x0, y1 - y0, col(caps[b]), 0.9, "#FFFFFF", 3, rx=0)
-    sel = np.random.default_rng(0).choice(len(xy), min(len(xy), 5000), replace=False)
-    f.add(f'<g fill="{NAVY}" fill-opacity="0.35">' + "".join(f'<circle cx="{T(*xy[k])[0]:.1f}" cy="{T(*xy[k])[1]:.1f}" r="1.2"/>' for k in sel if lo2[0] <= xy[k, 0] <= hi2[0] and lo2[1] <= xy[k, 1] <= hi2[1]) + "</g>")
+    sel = np.random.default_rng(0).choice(len(xy), min(len(xy), 4000), replace=False)
+    f.add(f'<g fill="{NAVY}" fill-opacity="0.35">' + "".join(f'<circle cx="{T(*xy[k])[0]:.1f}" cy="{T(*xy[k])[1]:.1f}" r="1.1"/>' for k in sel if lo2[0] <= xy[k, 0] <= hi2[0] and lo2[1] <= xy[k, 1] <= hi2[1]) + "</g>")
     for b in range(len(mn)):
-        cx, cy = T((mn[b, 0] + mx[b, 0]) / 2, (mn[b, 1] + mx[b, 1]) / 2); f.text(cx, cy + 9, f"{caps[b] * 100:.0f}萬", 23, TXT, 700)
-    tx = 446
-    f.text(tx, 640, "點越密", 24, TXT, 700, "start"); f.text(tx, 672, "分越多", 24, TXT, 700, "start")
-    f.text(tx, 740, "平均", 22, SUB, 400, "start"); f.text(tx, 772, f"{cap_avg * 100:.0f} 萬", 26, ORG, 700, "start")
-    f.text(tx, 836, f"{cmin * 100:.0f}～", 24, SUB, 700, "start"); f.text(tx, 866, f"{cmax * 100:.0f} 萬", 24, SUB, 700, "start")
-    f.rect(26, 1010, 548, 72, ORG, 0.12, ORG, 2, rx=10)
-    f.text(300, 1056, "不用先訓練全場景粗模型（省約 3.5 小時）", 25, ORG, 700)
+        cx, cy = T((mn[b, 0] + mx[b, 0]) / 2, (mn[b, 1] + mx[b, 1]) / 2); f.text(cx, cy + 8, f"{caps[b] * 100:.0f}萬", 20, TXT, 700)
+    tx = 380
+    f.text(tx, 790, "點越密、分越多", 22, TXT, 700, "start")
+    f.text(tx, 846, "平均", 21, SUB, 400, "start"); f.text(tx + 50, 846, f"{cap_avg * 100:.0f} 萬", 24, ORG, 700, "start")
+    f.text(tx, 890, f"範圍 {cmin * 100:.0f}～{cmax * 100:.0f} 萬", 21, SUB, 400, "start")
+    f.text(tx, 960, "不用先訓練", 22, ORG, 700, "start"); f.text(tx, 990, "全場景粗模型", 22, ORG, 700, "start"); f.text(tx, 1020, "（省約 3.5 小時）", 20, ORG, 400, "start")
     f.save(out)
 
 # ═════════ 方法（二）：增生（誤差導引＋面內）與精簡（五條規則） ═════════
