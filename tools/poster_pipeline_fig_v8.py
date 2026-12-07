@@ -89,8 +89,8 @@ TOP = M + HEAD + 16
 INPUT = [("空拍影像＋相機", False), ("SfM 稀疏點", False), ("單目深度", False)]
 GEO = [("SfM 校正深度", True), ("4×4 分塊", False), ("顆數依 SfM 分配", True), ("不先訓練粗模型", True)]
 SEA = [("塊外遮罩三區", True), ("偵測水體", True), ("海面當成平面", True), ("表面起點", True), ("鋪海面錨定層", True)]
-GAUSS = [("顏色只學", True), ("看得到的方向", True, False), ("高階顏色少更新", True), ("海面層釘在海面", True)]
-RENDER = [("三段低解析度", True), ("跳過空的格子", True), ("提前終止混合", True), ("數學等價化簡", True)]
+GAUSS = [("顏色只學", True), ("看得到的方向", True, False), ("高階顏色少更新", True), ("增生後外觀放慢", True), ("海面層釘在海面", True)]
+RENDER = [("三段低解析度", True), ("跳過空的格子", True), ("提前終止混合", True), ("反向跳過小貢獻", True), ("數學等價化簡", True)]
 LOSS = [[("L1＋SSIM", False), ("＋L2", True)],
         [("法向一致・", False), ("深度集中", True)],
         ("逐貢獻、海面深度上限", True), ("鄰域平面", True), ("不透明度二元化", True), ("正則只算畫面內", True), ("幾何項隔步、半解析度", True)]
