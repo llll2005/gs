@@ -152,46 +152,61 @@ def M2(out):
         f.text(x + 182, y + 44, t, 26, ORG, 700, "start"); f.text(x + 182, y + 78, d_, 20, SUB, 400, "start")
     f.save(out)
 
-# ═════════ 方法（四）：參數與記憶體＋光柵器 ═════════
+# ═════════ 方法（四）：參數與記憶體＋二元熵＋光柵器 ═════════
+# 不透明度分布（lab，b1 全部顆粒）：有二元熵＝fs1130_nol2（17k、平均 150 萬）；拿掉＝st1130_noent（同期消融；另差 L2、白色 SH、齊次規約三項顏色／等價設定）
+OPA = {"拿掉二元熵": (0.0539, 0.4037, 0.5424), "有二元熵": (0.0182, 0.0430, 0.9388)}   # (< 0.05, 中間, > 0.95)
 def M4(out):
-    f = Fig(600, 1110); f.card("顏色壓縮與光柵器加速")
-    f.section(108, "每顆高斯：參數與訓練記憶體")
-    x0, sc, bh = 112, 6.6, 52
+    f = Fig(600, 1110); f.card("顏色壓縮、二元熵與光柵器")
+    f.section(100, "每顆高斯：參數與記憶體")
+    x0, sc, bh = 112, 6.6, 44
     rows = [("原本", [("幾何 10", 10, NAVY), ("顏色 48（SH 3 階 × RGB）", 48, STEEL)], "58 個"),
             ("我們", [("幾何 10", 10, NAVY), ("底色 3", 3, ORG), ("視角 7", 7, ORG2)], "20 個")]
     for k, (lab, segs, tot) in enumerate(rows):
-        y = 140 + k * 92; x = x0
-        f.text(x0 - 16, y + bh / 2 + 9, lab, 25, ORG if k else TXT, 700, "end")
+        y = 120 + k * 64; x = x0
+        f.text(x0 - 16, y + bh / 2 + 9, lab, 24, ORG if k else TXT, 700, "end")
         for t, n, c in segs:
             w = n * sc; f.rect(x, y, w, bh, c, 1, "#FFFFFF", 2, rx=5)
-            if w > 120: f.text(x + w / 2, y + bh / 2 + 8, t, 20, "#FFFFFF", 700)
-            elif w > 60: f.text(x + w / 2, y + bh / 2 + 8, t.split(" ")[0], 19, "#FFFFFF", 700)
+            if w > 120: f.text(x + w / 2, y + bh / 2 + 8, t, 19, "#FFFFFF", 700)
+            elif w > 60: f.text(x + w / 2, y + bh / 2 + 8, t.split(" ")[0], 18, "#FFFFFF", 700)
             x += w
-        f.text(x + 12, y + bh / 2 + 9, tot, 25, ORG if k else TXT, 700, "start")
-    f.text(x0 + 4, 140 + 92 + bh + 28, "底色 3＋視角 7（三色共用，只調明暗）", 19, ORG, 700, "start")
-    # 訓練記憶體：參數＋梯度＋Adam 兩個動量 = 每個參數 16 B
-    f.text(300, 372, "每顆訓練時佔的記憶體（參數＋梯度＋Adam）", 21, SUB)
-    for k, (lab, v, c) in enumerate((("原本", 928, STEEL), ("我們", 320, ORG))):
-        y = 392 + k * 62; w = 380 * v / 928
-        f.text(x0 - 16, y + 31, lab, 25, ORG if k else TXT, 700, "end"); f.rect(x0, y, w, 44, c, 1, rx=6)
-        f.text(x0 + w + 12, y + 32, f"{v} B", 25, c if k else TXT, 700, "start")
-    f.text(300, 552, "少約三分之二", 25, ORG, 700)
+        f.text(x + 12, y + bh / 2 + 9, tot, 24, ORG if k else TXT, 700, "start")
+    f.text(x0 + 4, 256, "底色 3＋視角 7（三色共用，只調明暗）", 19, ORG, 700, "start")
+    f.text(x0 - 16, 296, "訓練記憶體（參數＋梯度＋Adam）", 19, SUB, 400, "start")
+    for k, (lab, v, c, t) in enumerate((("原本", 928, STEEL, "928 B"), ("我們", 320, ORG, "320 B（少約三分之二）"))):
+        y = 310 + k * 48; w = 300 * v / 928
+        f.text(x0 - 16, y + 27, lab, 24, ORG if k else TXT, 700, "end"); f.rect(x0, y, w, 36, c, 1, rx=5)
+        f.text(x0 + w + 12, y + 28, t, 22, c if k else TXT, 700, "start")
+    # ── 二元熵 ──
+    f.section(450, "二元熵：不透明度推向 0 或 1")
+    cols = [("透明 < 0.05", "#D7E0E8", TXT), ("中間", ORG2, TXT), ("不透明 > 0.95", NAVY, "#FFFFFF")]
+    for k, (lab, vals) in enumerate(OPA.items()):
+        y = 474 + k * 58; x = 150; bw = 400
+        f.text(x - 14, y + 28, lab, 22, ORG if k else TXT, 700, "end")
+        for (cn, c, tc), v in zip(cols, vals):
+            w = bw * v; f.rect(x, y, w, 40, c, 1, "#FFFFFF", 1.5, rx=4)
+            if w > 46: f.text(x + w / 2, y + 28, f"{100 * v:.0f}%", 20, tc, 700)
+            x += w
+    lx = 150
+    for cn, c, _ in cols:
+        f.rect(lx, 600, 20, 16, c, 1, rx=3); f.text(lx + 26, 614, cn, 18, SUB, 400, "start"); lx += 26 + len(cn) * 15 + 30
+    f.text(300, 652, "不透明表面兩層就讓穿透率 < 0.001（0.01 × 0.01）", 20, NAVY, 700)
+    f.text(300, 680, "=> 提前終止放寬到 1e-3 幾乎不改畫面", 20, NAVY, 700)
     # ── 光柵器 ──
-    f.section(624, "一條光線上的混合")
+    f.section(736, "一條光線上的混合")
     ws = [0.55, 0.30, 0.10, 0.035, 0.0125, 0.0016, 0.0008, 0.0004]; stop = 5
-    bx0, base, bw, gap, scl = 60, 940, 46, 18, 440
+    bx0, base, bw, gap, scl = 60, 966, 46, 18, 330
     for i, w in enumerate(ws):
         x = bx0 + i * (bw + gap); h = max(w * scl, 6); after = i > stop; skipped = w < 0.002
         col = "#C9D3DD" if after else (ORG2 if skipped else ORG); op = 0.6 if after else (0.55 if skipped else 1)
-        f.rect(x, base - h, bw, h, col, op, rx=5); f.text(x + bw / 2, base + 30, f"{i + 1}", 20, SUB)
+        f.rect(x, base - h, bw, h, col, op, rx=5); f.text(x + bw / 2, base + 28, f"{i + 1}", 19, SUB)
     f.line([(40, base), (560, base)], SUB, 3)
     xs = bx0 + (stop + 1) * (bw + gap) - gap / 2
-    f.line([(xs, 690), (xs, base + 4)], NAVY, 4, "9,7"); f.text(xs - 10, 700, "前向：剩下的穿透率", 21, NAVY, 700, "end"); f.text(xs - 10, 728, "< 0.001：混完這顆就停", 21, NAVY, 700, "end")
-    xk = bx0 + 5 * (bw + gap) + bw / 2; f.arrow((xk - 40, 812), (xk - 4, base - 18), ORG, 3, 12)
-    f.text(xk - 46, 800, "反向：貢獻 < 0.002", 21, ORG, 700, "end"); f.text(xk - 46, 826, "不回傳梯度", 21, ORG, 700, "end")
-    f.text(300, 996, "長條高度＝這一顆對像素的貢獻 T·α（由前到後）", 20, SUB)
-    f.text(300, 1036, "二元熵把不透明度推向 0 或 0.99 => 不透明表面兩層就停", 20, NAVY, 700)
-    f.text(300, 1076, "另外：跳過空的格子（精確外接盒）、數學等價化簡", 20, SUB)
+    f.line([(xs, 770), (xs, base + 4)], NAVY, 4, "9,7"); f.text(xs + 10, 790, "前向：穿透率", 20, NAVY, 700, "start"); f.text(xs + 10, 816, "< 0.001", 20, NAVY, 700, "start")
+    f.text(xs + 10, 842, "混完這顆就停", 20, NAVY, 700, "start")
+    xk = bx0 + 5 * (bw + gap) + bw / 2; f.arrow((xk - 40, 872), (xk - 4, base - 16), ORG, 3, 12)
+    f.text(xk - 46, 862, "反向：貢獻 < 0.002", 20, ORG, 700, "end"); f.text(xk - 46, 888, "不回傳梯度", 20, ORG, 700, "end")
+    f.text(300, 1030, "長條高度＝這一顆對像素的貢獻 T·α（由前到後）", 19, SUB)
+    f.text(300, 1070, "另外：跳過空的格子（精確外接盒）、數學等價化簡", 19, SUB)
     f.save(out)
 
 # ═════════ 結果：訓練時間（只算訓練／含資料準備） ═════════
