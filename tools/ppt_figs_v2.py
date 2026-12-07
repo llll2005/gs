@@ -440,6 +440,28 @@ def R_step(out, log):
     f.text(350, 506, "CityGaussianV2 每步 254 ms＝67.65 h ÷（16 塊 × 60k 步）；每塊顆數多 3～5 倍、每步兩次反向", 15, SUB)
     f.save(out)
 
+# ═════════ 痛點：海面浮塊遮住多少訓練畫面（lab tools/probe/sea_floater_cost_1207.py，有海面的 12 塊）═════════
+def R_seapain(out, src="outputs/lab/seacost1207"):
+    import glob as _g
+    agg = {m: dict(N=0, F=0, cov=[], mx=0, fa=0, fn=0) for m in ("citygs", "nosea", "full")}
+    for p in _g.glob(f"{src}/b*.json"):
+        for m, r in json.load(open(p))["models"].items():
+            a = agg[m]; a["N"] += r["N"]; a["F"] += r["float_N"]
+            if "gpu" in r:
+                a["cov"].append(r["float_cover_mean"]); a["mx"] = max(a["mx"], r["float_cover_max"]); a["fa"] += r["gpu"]["all"]["fwdbwd_ms"]; a["fn"] += r["gpu"]["no_float"]["fwdbwd_ms"]
+    f = Fig(700, 500); f.card("海面浮塊遮住多少訓練畫面")
+    rows = [("CityGaussianV2", "citygs", STEEL), ("我們拿掉海面機制", "nosea", NAVY), ("我們（完整方法）", "full", ORG)]
+    x0, sc = 250, 300 / 0.15
+    for k, (lab, m, c) in enumerate(rows):
+        a = agg[m]; mean = float(np.mean(a["cov"])); y = 104 + k * 92
+        f.text(x0 - 14, y + 30, lab, 21, ORG if m == "full" else TXT, 700, "end")
+        f.rect(x0, y + 8, max(mean * sc, 4), 36, c, 1, rx=5); f.text(x0 + max(mean * sc, 4) + 10, y + 34, f"平均 {100 * mean:.1f}%", 22, ORG if m == "full" else TXT, 700, "start")
+        f.text(350, y + 72, f"單張最多遮住 {100 * a['mx']:.0f}%｜浮塊 {a['F'] / 1e4:.1f} 萬顆（{100 * a['F'] / a['N']:.2f}%）｜佔算繪 {100 * (1 - a['fn'] / a['fa']):.1f}%", 17, SUB, 400)
+    f.text(26, 420, "每塊均勻抽 16 張訓練影像；浮塊＝海面上方 5 m 以上、不透明度 > 0.02 的高斯", 17, SUB, 400, "start")
+    f.text(26, 446, "遮住＝只算繪浮塊時 alpha > 0.5 的畫面比例（這些像素的監督被浮塊吃掉）", 17, SUB, 400, "start")
+    f.text(26, 472, "有海面的 12 塊合計；拿掉海面機制的純訓練反而快 4.6%（浮塊本身佔的算繪量很小）", 17, SUB, 400, "start")
+    f.save(out)
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--out", default="紀錄/海報圖/PPT圖_v2"); ap.add_argument("--only", nargs="*"); a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); want = lambda k: not a.only or k in a.only
@@ -458,6 +480,7 @@ def main():
     if want("M3") and os.path.exists(cv[0]): M3(f"{a.out}/方法三_深度上限與海面", cv[0])
     if want("Ac") and os.path.exists(cv[1]): A_cap(f"{a.out}/消融_深度上限", cv)
     ml = sorted(_g.glob("outputs/lab/mech1207/mech_time_tune_b4_s16000_*.log"))
+    if want("Rp"): R_seapain(f"{a.out}/痛點_海面浮塊")
     if want("Rs") and ml: R_step(f"{a.out}/結果_每步時間", ml[-1])
 
 if __name__ == "__main__":
