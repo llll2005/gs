@@ -14,10 +14,10 @@ FONT = "Noto Sans CJK TC"
 NAVY, TXT, SUB, ORG, LINE, RED = "#1F4E79", "#1F3B57", "#4A6178", "#C2611F", "#C5D6E6", "#D62828"
 
 # 每組：標題、視角、圖種（rgb／nrm）、放大框（原圖像素 x, y, 邊長；正方形）、版型
-GROUPS = [
-    dict(key="A_建築與道路", title="A｜建築與道路細節", view="0466", kind="rgb", box=(700, 300, 260), layout="zoom"),
-    dict(key="B_表面幾何", title="B｜表面幾何（法向）", view="0466", kind="nrm", box=(700, 300, 260), layout="zoom"),
-    dict(key="C_濱海區域", title="C｜濱海區域", view="coast0480", kind="rgb", box=(0, 0, 400), layout="stack"),
+GROUPS = [   # 12-07 挑法：A 用整幀贏幅接近中位數的視角（0534：+0.82 dB，全部 741 幀中位 +0.81），放大框＝該幀裡兩邊差最多的區域
+    dict(key="A_建築與道路", title="A｜建築與道路細節", view="0534", kind="rgb", box=(420, 590, 300), layout="zoom"),
+    dict(key="B_表面幾何", title="B｜表面幾何", view="0534", kind="nrm", box=(420, 590, 300), layout="zoom"),
+    dict(key="C_濱海區域", title="C｜濱海區域", view="coast0480", kind="rgb", box=(40, 20, 1), bw=1100, bh=500, layout="stack"),
 ]
 
 class Fig:
