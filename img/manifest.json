@@ -1,0 +1,55 @@
+{
+ "frames": [
+  {
+   "id": "0108",
+   "psnr_citygs": 25.23,
+   "psnr_ours": 28.75,
+   "delta": 3.52
+  },
+  {
+   "id": "0179",
+   "psnr_citygs": 26.89,
+   "psnr_ours": 28.7,
+   "delta": 1.81
+  },
+  {
+   "id": "0017",
+   "psnr_citygs": 26.26,
+   "psnr_ours": 28.08,
+   "delta": 1.82
+  },
+  {
+   "id": "0711",
+   "psnr_citygs": 30.29,
+   "psnr_ours": 32.02,
+   "delta": 1.73
+  },
+  {
+   "id": "0412",
+   "psnr_citygs": 28.22,
+   "psnr_ours": 29.03,
+   "delta": 0.81
+  },
+  {
+   "id": "0466",
+   "psnr_citygs": 27.06,
+   "psnr_ours": 27.87,
+   "delta": 0.81
+  },
+  {
+   "id": "0302",
+   "psnr_citygs": 24.12,
+   "psnr_ours": 24.7,
+   "delta": 0.58
+  },
+  {
+   "id": "0257",
+   "psnr_citygs": 26.04,
+   "psnr_ours": 24.85,
+   "delta": -1.19
+  }
+ ],
+ "mean_citygs": 27.261,
+ "mean_ours": 28.139,
+ "n": 741
+}
