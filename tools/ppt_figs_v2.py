@@ -186,11 +186,12 @@ def M4(out):
         f.rect(x, base - h, bw, h, col, op, rx=5); f.text(x + bw / 2, base + 30, f"{i + 1}", 20, SUB)
     f.line([(40, base), (560, base)], SUB, 3)
     xs = bx0 + (stop + 1) * (bw + gap) - gap / 2
-    f.line([(xs, 690), (xs, base + 4)], NAVY, 4, "9,7"); f.text(xs - 10, 700, "前向：剩下的穿透率", 21, NAVY, 700, "end"); f.text(xs - 10, 728, "< 0.001 就停", 21, NAVY, 700, "end")
+    f.line([(xs, 690), (xs, base + 4)], NAVY, 4, "9,7"); f.text(xs - 10, 700, "前向：剩下的穿透率", 21, NAVY, 700, "end"); f.text(xs - 10, 728, "< 0.001：混完這顆就停", 21, NAVY, 700, "end")
     xk = bx0 + 5 * (bw + gap) + bw / 2; f.arrow((xk - 40, 812), (xk - 4, base - 18), ORG, 3, 12)
     f.text(xk - 46, 800, "反向：貢獻 < 0.002", 21, ORG, 700, "end"); f.text(xk - 46, 826, "不回傳梯度", 21, ORG, 700, "end")
-    f.text(300, 1006, "長條高度＝這一顆對像素的貢獻 T·α（由前到後）", 20, SUB)
-    f.text(300, 1050, "另外：跳過空的格子（精確外接盒）、數學等價化簡", 20, SUB)
+    f.text(300, 996, "長條高度＝這一顆對像素的貢獻 T·α（由前到後）", 20, SUB)
+    f.text(300, 1036, "二元熵把不透明度推向 0 或 0.99 => 不透明表面兩層就停", 20, NAVY, 700)
+    f.text(300, 1076, "另外：跳過空的格子（精確外接盒）、數學等價化簡", 20, SUB)
     f.save(out)
 
 # ═════════ 結果：訓練時間（只算訓練／含資料準備） ═════════
@@ -381,6 +382,34 @@ def A_cap(out, npzs):
     f.rect(150, 516, 22, 16, "#EB3C1E", 0.9, rx=3); f.text(180, 531, "紅＝落在校正表面後方的貢獻（藏在地面下的面元）", 18, SUB, 400, "start")
     f.save(out)
 
+# ═════════ 結果：每步時間拆解（lab task_mech_time.sh 的逐段計時 log）＋56 倍從哪來 ═════════
+def R_step(out, log):
+    sys.path.insert(0, "tools"); from plot_time_alloc import parse_mech
+    seg, real, hooks, cls, nsteps, N = parse_mech(log); w = {k: v[1] for k, v in seg.items()}
+    other = sum(v for k, v in w.items() if k not in (3, 4, 6, 7, 9, 0))
+    cats = [("前向算繪", w[3], ORG), ("反向傳播", w[6], NAVY), ("損失計算", w[4], STEEL), ("密度控制", w[7], ORG2),
+            ("優化器", w[9], "#5C7F9E"), ("其他", w[0] + other, "#B9C6D3")]
+    tot = sum(v for _, v, _ in cats)
+    f = Fig(700, 520); f.card("每一步的時間花在哪（我們，第 4 塊）")
+    x0, bw = 40, 620; x = x0
+    for nm, v, c in cats:
+        ww = bw * v / tot; f.rect(x, 96, ww, 64, c, 1, "#FFFFFF", 2, rx=4)
+        if ww > 54: f.text(x + ww / 2, 136, f"{100 * v / tot:.0f}%", 22, "#FFFFFF", 700)
+        x += ww
+    lx, ly = 40, 196
+    for i, (nm, v, c) in enumerate(cats):
+        xx = lx + (i % 3) * 210; yy = ly + (i // 3) * 34
+        f.rect(xx, yy - 16, 20, 18, c, 1, rx=3); f.text(xx + 28, yy, f"{nm} {100 * v / tot:.0f}%", 20, TXT, 400, "start")
+    f.text(350, 290, f"平均一步約 16 ms（純訓練 4,195 s ÷ 16 塊 × 16k 步）", 19, SUB)
+    # 56 倍從哪來
+    f.section(342, "56 倍從哪來", 23)
+    rows = [("步數", "60k → 16k", "3.75 倍"), ("每一步", "254 → 16 ms", "15.5 倍"), ("粗模型", "3.54 h → 不用", "")]
+    for k, (a_, b_, c_) in enumerate(rows):
+        yy = 384 + k * 40
+        f.text(60, yy, a_, 21, TXT, 700, "start"); f.text(180, yy, b_, 21, TXT, 400, "start"); f.text(640, yy, c_, 22, ORG, 700, "end")
+    f.text(350, 506, "CityGaussianV2 每步 254 ms＝67.65 h ÷（16 塊 × 60k 步）；每塊顆數多 3～5 倍、每步兩次反向", 15, SUB)
+    f.save(out)
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--out", default="紀錄/海報圖/PPT圖_v2"); ap.add_argument("--only", nargs="*"); a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); want = lambda k: not a.only or k in a.only
@@ -398,6 +427,8 @@ def main():
     cv = sorted(_g.glob("outputs/lab/capview1207/b1/cap_view_1_*.npz"))
     if want("M3") and cv: M3(f"{a.out}/方法三_深度上限與海面", cv[0])
     if want("Ac") and cv: A_cap(f"{a.out}/消融_深度上限", cv)
+    ml = sorted(_g.glob("outputs/lab/mech1207/mech_time_tune_b4_s16000_*.log"))
+    if want("Rs") and ml: R_step(f"{a.out}/結果_每步時間", ml[-1])
 
 if __name__ == "__main__":
     main()
