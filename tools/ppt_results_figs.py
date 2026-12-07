@@ -16,7 +16,10 @@ NAVY, TXT, SUB, ORG, LINE, RED = "#1F4E79", "#1F3B57", "#4A6178", "#C2611F", "#C
 # 每組：標題、視角、圖種（rgb／nrm）、放大框（原圖像素 x, y, 邊長；正方形）、版型
 GROUPS = [   # 12-07 挑法：A 用整幀贏幅接近中位數的視角（0534：+0.82 dB，全部 741 幀中位 +0.81），放大框＝該幀裡兩邊差最多的區域
     dict(key="A_建築與道路", title="A｜建築與道路細節", view="0534", kind="rgb", box=(420, 590, 300), layout="zoom"),
-    dict(key="B_表面幾何", title="B｜表面幾何", view="0534", kind="nrm", box=(420, 590, 300), layout="zoom"),
+    # B：12-07 改用 F1 精確度點雲（tools/probe/precision_view_1207.py）。法向圖不採用：陸地上 CityGS 的屋頂／路面法向比我們平滑，
+    #   對 CityGS 的地下層我們也沒有比較少（剖面 b1 10.3 vs 4.0 km），F1 贏在網格表面離真實表面近（P .608 vs .477）。
+    dict(key="B_表面幾何", title="B｜表面幾何", view="0534", kind="prec", box=(0, 0, 0), layout="stack", cw=500,
+         legend=[("#D2D5DA", "貼在真實表面上"), ("#D9481C", "偏離真實表面（> 0.65 m）")]),
     dict(key="C_濱海區域", title="C｜濱海區域", view="coast0480", kind="rgb", box=(40, 20, 1), bw=1100, bh=500, layout="stack"),
 ]
 
@@ -55,7 +58,8 @@ def fit16x9(im):
 
 def build(g, src, out):
     f = Fig(); f.card(g["title"])
-    ld = lambda m: (clay if g["kind"] == "nrm" else (lambda x: x))(Image.open(f"{src}/{g['view']}_{m}_{g['kind']}.jpg"))
+    ext = "png" if g["kind"] == "prec" else "jpg"
+    ld = lambda m: (clay if g["kind"] == "nrm" else (lambda x: x))(Image.open(f"{src}/{g['view']}_{m}_{g['kind']}.{ext}"))
     cg, ours = ld("citygs"), ld("ours")
     bx, by, bs = g["box"]
     if g["layout"] == "zoom":
@@ -68,10 +72,15 @@ def build(g, src, out):
             f.text(x + zs / 2, y + zs + 40, lab, 28, col, wt)
     else:   # stack：上下兩張整張視角，紅框同一位置
         for k, (im, lab, col) in enumerate(((cg, "CityGaussianV2", TXT), (ours, "我們", ORG))):
-            ctx, l, t = fit16x9(im); cw, ch = 540, 303.75; x0 = (W - cw) / 2; s = cw / ctx.width; y = 80 + k * (ch + 52)
+            ctx, l, t = fit16x9(im); cw = g.get("cw", 540); ch = cw * 9 / 16; x0 = (W - cw) / 2; s = cw / ctx.width; y = 80 + k * (ch + 52)
             f.img(x0, y, cw, ch, ctx)
             if bs: f.rect(x0 + (bx - l) * s, y + (by - t) * s, (g.get("bw") or bs) * s, (g.get("bh") or bs) * s)
             f.text(W / 2, y + ch + 36, lab, 28, col, 700)
+    if g.get("legend"):   # 圖例：一行，置中
+        items = g["legend"]; widths = [26 + 12 + sum(21 if ord(ch) > 127 else 11.5 for ch in t) for _, t in items]; x = (W - sum(widths) - 28 * (len(items) - 1)) / 2; ly = H - 28
+        for (c, t), wd in zip(items, widths):
+            f.add(f'<rect x="{x:.1f}" y="{ly - 19}" width="26" height="20" rx="4" fill="{c}" stroke="{LINE}" stroke-width="1"/>')
+            f.text(x + 38, ly, t, 21, SUB, 400, "start"); x += wd + 28
     f.save(out)
 
 def main():
